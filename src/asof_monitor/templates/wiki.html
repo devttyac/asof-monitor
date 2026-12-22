@@ -89,8 +89,9 @@
 
       <div class="code-block">
         <span class="code-label">Discover unmonitored schedules</span>
-        <pre><code>asof-host-ctl discover --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --source crontab</code></pre>
+        <pre><code>asof-host-ctl discover --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --source crontab|systemd-user|launchd-daemons</code></pre>
       </div>
+      <p class="panel-copy">On macOS, <code>--source launchd-daemons</code> scans scheduled system plists in <code>/Library/LaunchDaemons</code> (override with <code>--launchd-dir</code>); user <code>LaunchAgents</code> are excluded.</p>
 
       <div class="code-block">
         <span class="code-label">Verify connectivity and key scope</span>
