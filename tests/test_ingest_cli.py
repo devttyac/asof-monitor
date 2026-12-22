@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import plistlib
 import re
 import socket
 import sqlite3
@@ -1172,6 +1173,336 @@ class TestScheduleDiscoveryParsing:
 
         with pytest.raises(cli.ValidationError):
             cli._discover_from_source("launchd")
+
+
+class TestLaunchdDaemonDiscovery:
+    """Read-only macOS LaunchDaemons plist discovery and security controls."""
+
+    @staticmethod
+    def _write_plist(path: Path, data: dict[str, Any]) -> Path:
+        path.write_bytes(plistlib.dumps(data))
+        return path
+
+    def test_calendar_interval_single_dict_and_missing_fields_default_to_star(self) -> None:
+        assert cli._calendar_interval_to_cron({"Minute": 15, "Hour": 3}) == "15 3 * * *"
+        assert (
+            cli._calendar_interval_to_cron(
+                {"Minute": 0, "Hour": 0, "Day": 1, "Month": 1, "Weekday": 7}
+            )
+            == "0 0 1 1 7"
+        )
+        assert cli._calendar_interval_to_cron({}) == "* * * * *"
+
+    def test_calendar_interval_list_of_dicts(self) -> None:
+        assert (
+            cli._calendar_interval_to_cron(
+                [{"Minute": 0, "Hour": 17}, {"Minute": 0, "Hour": 9}]
+            )
+            == "0 9,17 * * *"
+        )
+        assert (
+            cli._calendar_interval_to_cron(
+                [{"Minute": 30, "Hour": 9}, {"Minute": 0, "Hour": 17}]
+            )
+            == "30 9 * * *; 0 17 * * *"
+        )
+        assert (
+            cli._calendar_interval_to_cron([{"Minute": 5, "Hour": 1}])
+            == "5 1 * * *"
+        )
+        assert cli._calendar_interval_to_cron([]) is None
+
+    @pytest.mark.parametrize(
+        "bad_interval",
+        [
+            {"Minute": True},
+            {"Hour": False},
+            {"Minute": 60},
+            {"Minute": -1},
+            {"Hour": 24},
+            {"Day": 0},
+            {"Day": 32},
+            {"Month": 0},
+            {"Month": 13},
+            {"Weekday": -1},
+            {"Weekday": 8},
+            {"Hour": "3"},
+            [{"Minute": 0}, "not-a-dict"],
+            [{"Minute": 0}, {"Hour": 99}],
+            "0 * * * *",
+            123,
+        ],
+    )
+    def test_calendar_interval_rejects_invalid_types_bools_and_ranges(
+        self, bad_interval: Any
+    ) -> None:
+        assert cli._calendar_interval_to_cron(bad_interval) is None
+
+    def test_start_interval_positive_int_and_rejects_bool_or_non_positive(self) -> None:
+        raw_ok = plistlib.dumps({"Label": "com.example.poller", "StartInterval": 300})
+        cand = cli._parse_launchd_plist_bytes(raw_ok)
+        assert cand is not None
+        expected_digest = hashlib.sha256(b"com.example.poller\0every 300s").hexdigest()[:8]
+        assert cand == {
+            "job_key": f"launchd-com.example.poller-{expected_digest}",
+            "display_name": "com.example.poller",
+            "schedule_expr": "every 300s",
+            "source": "launchd-daemons",
+        }
+
+        for bad_val in (True, False, 0, -60, "60", 3.5):
+            raw_bad = plistlib.dumps({"Label": "com.example.bad", "StartInterval": bad_val})
+            assert cli._parse_launchd_plist_bytes(raw_bad) is None
+
+    def test_skips_apple_unscheduled_invalid_and_control_char_plists(self) -> None:
+        assert (
+            cli._parse_launchd_plist_bytes(
+                plistlib.dumps({"Label": "com.apple.spotlight", "StartInterval": 60})
+            )
+            is None
+        )
+        assert (
+            cli._parse_launchd_plist_bytes(
+                plistlib.dumps({"Label": "com.example.unscheduled"})
+            )
+            is None
+        )
+        assert cli._parse_launchd_plist_bytes(b"not a plist") is None
+        assert cli._parse_launchd_plist_bytes(plistlib.dumps(["not", "a", "dict"])) is None
+        assert (
+            cli._parse_launchd_plist_bytes(
+                plistlib.dumps({"Label": "   ", "StartInterval": 60})
+            )
+            is None
+        )
+        assert (
+            cli._parse_launchd_plist_bytes(
+                plistlib.dumps({"Label": "com.example.\nbad", "StartInterval": 60})
+            )
+            is None
+        )
+
+    @pytest.mark.parametrize(
+        "bad_label",
+        [
+            "com.example.\u202espoof",
+            "com.example.\U000e0041tag",
+            "com.example.\x85nel",
+            "com.example.\u2028sep",
+            "com.example.\u2029psep",
+            "com.example.\x9fc1",
+        ],
+    )
+    def test_skips_unicode_bidi_cf_tag_c1_and_separator_labels(
+        self, bad_label: str
+    ) -> None:
+        raw = plistlib.dumps({"Label": bad_label, "StartInterval": 60})
+        assert cli._parse_launchd_plist_bytes(raw) is None
+
+    def test_parse_launchd_plist_handles_recursion_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def raise_recursion(_raw: bytes) -> Any:
+            raise RecursionError("too deep")
+
+        monkeypatch.setattr(cli.plistlib, "loads", raise_recursion)
+        assert cli._parse_launchd_plist_bytes(b"placeholder") is None
+
+    def test_discover_launchd_daemons_rejects_launch_agents_path(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        agents_dir = tmp_path / "LaunchAgents"
+        agents_dir.mkdir()
+        with pytest.raises(cli.ValidationError, match="LaunchAgents"):
+            cli._discover_launchd_daemons(agents_dir)
+
+        monkeypatch.setenv("ASOF_API_KEY", _VALID_TEST_KEY)
+        exit_code = cli.main(
+            [
+                "discover",
+                "--url",
+                "https://monitor.example",
+                "--machine-id",
+                "host-01",
+                "--source",
+                "launchd-daemons",
+                "--launchd-dir",
+                str(agents_dir),
+            ]
+        )
+        captured = capsys.readouterr()
+        assert exit_code == cli.EXIT_VALIDATION
+        assert "LaunchAgents" in captured.err
+
+    def test_discover_launchd_daemons_stops_after_max_plus_one(
+        self, tmp_path: Path
+    ) -> None:
+        daemon_dir = tmp_path / "many-daemons"
+        daemon_dir.mkdir()
+        for idx in range(cli.MAX_DISCOVER_CANDIDATES + 5):
+            self._write_plist(
+                daemon_dir / f"com.example.job{idx:03d}.plist",
+                {"Label": f"com.example.job{idx:03d}", "StartInterval": 60},
+            )
+        candidates = cli._discover_launchd_daemons(daemon_dir)
+        assert len(candidates) == cli.MAX_DISCOVER_CANDIDATES + 1
+
+    def test_discover_launchd_daemons_skips_symlink_oversized_and_strips_env_secrets(
+        self, tmp_path: Path
+    ) -> None:
+        daemon_dir = tmp_path / "daemons"
+        daemon_dir.mkdir()
+        outside_dir = tmp_path / "outside"
+        outside_dir.mkdir()
+
+        secret_value = "launchd-env-secret-must-not-leak-9876"
+        self._write_plist(
+            daemon_dir / "com.example.backup.plist",
+            {
+                "Label": "com.example.backup",
+                "StartCalendarInterval": {"Hour": 2, "Minute": 30},
+                "EnvironmentVariables": {"API_SECRET": secret_value},
+            },
+        )
+        self._write_plist(
+            daemon_dir / "com.example.heartbeat.plist",
+            {
+                "Label": "com.example.heartbeat",
+                "StartInterval": 120,
+                "EnvironmentVariables": {"TOKEN": secret_value},
+            },
+        )
+        self._write_plist(
+            daemon_dir / "com.apple.system.plist",
+            {"Label": "com.apple.system", "StartInterval": 60},
+        )
+        self._write_plist(
+            daemon_dir / "com.example.daemon.plist",
+            {"Label": "com.example.daemon"},
+        )
+        (daemon_dir / "ignored.txt").write_text("not a plist", encoding="utf-8")
+
+        target = self._write_plist(
+            outside_dir / "com.example.symlink.plist",
+            {"Label": "com.example.symlink", "StartInterval": 60},
+        )
+        (daemon_dir / "com.example.symlink.plist").symlink_to(target)
+
+        oversized_payload = {
+            "Label": "com.example.huge",
+            "StartInterval": 60,
+            "Padding": "x" * (cli.MAX_PLIST_BYTES + 1024),
+        }
+        oversized_path = self._write_plist(
+            daemon_dir / "com.example.huge.plist", oversized_payload
+        )
+        assert oversized_path.stat().st_size > cli.MAX_PLIST_BYTES
+
+        candidates = cli._discover_launchd_daemons(daemon_dir)
+        assert [c["display_name"] for c in candidates] == [
+            "com.example.backup",
+            "com.example.heartbeat",
+        ]
+        assert candidates[0]["schedule_expr"] == "30 2 * * *"
+        assert candidates[0]["source"] == "launchd-daemons"
+        assert candidates[1]["schedule_expr"] == "every 120s"
+        assert candidates[1]["source"] == "launchd-daemons"
+        assert secret_value not in json.dumps(candidates)
+
+    def test_discover_launchd_daemons_missing_and_symlink_dir_rejected(
+        self, tmp_path: Path
+    ) -> None:
+        with pytest.raises(cli.ValidationError):
+            cli._discover_launchd_daemons(tmp_path / "does-not-exist")
+
+        real_dir = tmp_path / "real"
+        real_dir.mkdir()
+        link_dir = tmp_path / "link"
+        link_dir.symlink_to(real_dir)
+        with pytest.raises(cli.ValidationError):
+            cli._discover_launchd_daemons(link_dir)
+
+    def test_cli_discover_launchd_daemons_dispatch_and_validation(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("ASOF_API_KEY", _VALID_TEST_KEY)
+        captured: list[dict[str, Any]] = []
+
+        def fake_request(**kwargs: Any) -> dict[str, Any]:
+            captured.append(kwargs)
+            return {"status": "ok", "created": len(kwargs["payload"]["candidates"])}
+
+        monkeypatch.setattr(cli, "_http_request_json", fake_request)
+
+        daemon_dir = tmp_path / "LaunchDaemons"
+        daemon_dir.mkdir()
+        self._write_plist(
+            daemon_dir / "com.example.sync.plist",
+            {
+                "Label": "com.example.sync",
+                "StartCalendarInterval": [{"Hour": 8, "Minute": 0}, {"Hour": 20, "Minute": 0}],
+            },
+        )
+
+        exit_ok = cli.main(
+            [
+                "discover",
+                "--url",
+                "https://monitor.example",
+                "--machine-id",
+                "host-01",
+                "--source",
+                "launchd-daemons",
+                "--launchd-dir",
+                str(daemon_dir),
+            ]
+        )
+        assert exit_ok == cli.EXIT_OK
+        assert json.loads(capsys.readouterr().out) == {"created": 1, "status": "ok"}
+        assert len(captured) == 1
+        submitted = captured[0]["payload"]["candidates"]
+        assert len(submitted) == 1
+        assert submitted[0]["display_name"] == "com.example.sync"
+        assert submitted[0]["schedule_expr"] == "0 8,20 * * *"
+        assert submitted[0]["source"] == "launchd-daemons"
+
+        exit_missing = cli.main(
+            [
+                "discover",
+                "--url",
+                "https://monitor.example",
+                "--machine-id",
+                "host-01",
+                "--source",
+                "launchd-daemons",
+                "--launchd-dir",
+                str(tmp_path / "missing-dir"),
+            ]
+        )
+        assert exit_missing == cli.EXIT_VALIDATION
+        capsys.readouterr()
+
+        exit_wrong_source = cli.main(
+            [
+                "discover",
+                "--url",
+                "https://monitor.example",
+                "--machine-id",
+                "host-01",
+                "--source",
+                "crontab",
+                "--launchd-dir",
+                str(daemon_dir),
+            ]
+        )
+        assert exit_wrong_source == cli.EXIT_VALIDATION
+        capsys.readouterr()
 
 
 class TestHttpRequestJsonAndCliMain:

@@ -26,7 +26,7 @@ Self-hosted, deterministic observability monitor giving operations teams a unifi
 
 Scheduled jobs fail silently when logs sit scattered across hosts. Operations teams often catch broken backups or ETL tasks only after deadlines slip. ASOF Monitor consolidates outcomes in one self-hosted view without external SaaS dependencies.
 
-- **Cross-host collection:** A standalone standard-library utility registers hosts, discovers schedules, and reports outcomes using scoped keys.
+- **Cross-host collection:** A standalone standard-library utility registers hosts, discovers schedules (crontab, systemd user timers, and macOS system LaunchDaemons; excludes user LaunchAgents), and reports outcomes using scoped keys.
 - **Signal over noise:** Warm Obsidian Dark and Warm Alabaster Light themes highlight missed or failing runs with 12-run sparklines and acknowledgement actions.
 - **Standards-based alerts:** Signed HTTPS JSON webhooks notify your receiver with DNS-pinned address validation.
 - **Offline-first operation:** Self-hosted fonts eliminate external CDN requests, and a built-in Operator Wiki documents onboarding and recovery.
@@ -133,8 +133,10 @@ Run as `asof-host-ctl` or `python3 -m asof_host_ctl.cli` (never bare `cli.py`). 
 | --- | --- | --- |
 | `register` | `--machine-id` | `--hostname`, `--agent-version`, `--recorded-at` |
 | `report-run` | `--machine-id`, `--job-key`, `--status` (`succeeded`, `failed`, `missed`) | `--duration-ms`, `--summary`, `--hostname`, `--started-at`, `--recorded-at` |
-| `discover` | `--machine-id`, one of `--file PATH`, `--candidate JSON`, `--source crontab\|systemd-user` | `--hostname` |
+| `discover` | `--machine-id`, one of `--file PATH`, `--candidate JSON`, `--source crontab\|systemd-user\|launchd-daemons` | `--hostname`, `--launchd-dir PATH` (with `--source launchd-daemons`) |
 | `check` | — | `--machine-id`, `--hostname`, `--auth` |
+
+`--source launchd-daemons` scans `/Library/LaunchDaemons` read-only for non-Apple `.plist` schedules (ignoring `EnvironmentVariables`, symlink-safe, capped at 64 KiB per file and 200 candidates) and excludes user `LaunchAgents`. Pass `--launchd-dir PATH` only with `--source launchd-daemons` to override the directory.
 
 </details>
 

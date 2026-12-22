@@ -9,6 +9,8 @@ import ipaddress
 import json
 import math
 import os
+from pathlib import Path
+import plistlib
 import re
 import shlex
 import ssl
@@ -16,9 +18,11 @@ import stat
 import subprocess
 import sys
 from typing import Any, Callable, Dict, List, NoReturn, Optional, Sequence, Tuple
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
+from xml.parsers import expat
 
 from . import __version__
 
@@ -31,7 +35,9 @@ MAX_RESPONSE_BYTES = 1048576
 MAX_ERROR_BODY_PREVIEW = 512
 MAX_CREDENTIALS_FILE_BYTES = 4096
 MAX_CANDIDATES_FILE_BYTES = 262144
+MAX_PLIST_BYTES = 65536
 MAX_DISCOVER_CANDIDATES = 200
+DEFAULT_LAUNCHD_DIR = Path("/Library/LaunchDaemons")
 
 MAX_MACHINE_ID_LEN = 128
 MAX_HOSTNAME_LEN = 128
@@ -47,7 +53,14 @@ MAX_TIMEOUT_SECONDS = 300.0
 KEY_PREFIX = "asof_hk_"
 
 VALID_RUN_STATUSES = ("succeeded", "failed", "missed")
-VALID_DISCOVER_SOURCES = ("crontab", "systemd-user")
+VALID_DISCOVER_SOURCES = ("crontab", "systemd-user", "launchd-daemons")
+_CALENDAR_FIELDS: Tuple[Tuple[str, int, int], ...] = (
+    ("Minute", 0, 59),
+    ("Hour", 0, 23),
+    ("Day", 1, 31),
+    ("Month", 1, 12),
+    ("Weekday", 0, 7),
+)
 ALLOWED_CANDIDATE_KEYS = frozenset(
     ("job_key", "display_name", "schedule_expr", "source")
 )
@@ -590,8 +603,239 @@ def _parse_systemd_user_timers(text: str) -> List[Dict[str, str]]:
     return candidates
 
 
-def _discover_from_source(source: str) -> List[Dict[str, str]]:
+def _is_strict_int(value: Any) -> bool:
+    """Return True if value is an int and not a bool."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _calendar_entry_to_fields(entry: Any) -> Optional[Tuple[str, str, str, str, str]]:
+    """Convert one launchd StartCalendarInterval dict into 5 cron field strings."""
+    if not isinstance(entry, dict):
+        return None
+    fields: List[str] = []
+    for key, low, high in _CALENDAR_FIELDS:
+        if key not in entry:
+            fields.append("*")
+            continue
+        raw = entry[key]
+        if not _is_strict_int(raw) or not (low <= raw <= high):
+            return None
+        fields.append(str(raw))
+    return (fields[0], fields[1], fields[2], fields[3], fields[4])
+
+
+def _calendar_interval_to_cron(interval: Any) -> Optional[str]:
+    """Convert a launchd StartCalendarInterval dict or list of dicts to cron text."""
+    if isinstance(interval, dict):
+        fields = _calendar_entry_to_fields(interval)
+        return " ".join(fields) if fields is not None else None
+    if isinstance(interval, list):
+        if not interval:
+            return None
+        entries: List[Tuple[str, str, str, str, str]] = []
+        seen = set()
+        for item in interval:
+            fields = _calendar_entry_to_fields(item)
+            if fields is None:
+                return None
+            if fields not in seen:
+                seen.add(fields)
+                entries.append(fields)
+        if len(entries) == 1:
+            return " ".join(entries[0])
+        diff_indices = [
+            idx
+            for idx in range(5)
+            if len({entry[idx] for entry in entries}) > 1
+        ]
+        if len(diff_indices) == 1:
+            idx = diff_indices[0]
+            if all(entry[idx] != "*" for entry in entries):
+                merged_values = ",".join(
+                    str(val) for val in sorted(int(entry[idx]) for entry in entries)
+                )
+                merged = list(entries[0])
+                merged[idx] = merged_values
+                return " ".join(merged)
+        return "; ".join(" ".join(entry) for entry in entries)
+    return None
+
+
+def _has_disallowed_label_char(text: str) -> bool:
+    """Return True if label contains control, C1, separator, tag-block, or Cf chars."""
+    for ch in text:
+        code = ord(ch)
+        if (
+            code < 32
+            or code == 127
+            or 0x80 <= code <= 0x9F
+            or code in (0x0085, 0x2028, 0x2029)
+            or 0xE0000 <= code <= 0xE007F
+            or unicodedata.category(ch) == "Cf"
+        ):
+            return True
+    return False
+
+
+def _parse_launchd_plist_bytes(raw: bytes) -> Optional[Dict[str, str]]:
+    """Parse one LaunchDaemons plist into a sanitized discovery candidate.
+
+    Never reads, inspects, stores, or emits EnvironmentVariables.
+    """
+    if len(raw) > MAX_PLIST_BYTES:
+        return None
+    try:
+        data = plistlib.loads(raw)
+    except (
+        plistlib.InvalidFileException,
+        expat.ExpatError,
+        RecursionError,
+        ValueError,
+        TypeError,
+        OverflowError,
+        KeyError,
+        OSError,
+    ):
+        return None
+    if not isinstance(data, dict):
+        return None
+
+    raw_label = data.get("Label")
+    if not isinstance(raw_label, str):
+        return None
+    label = raw_label.strip()
+    if not label or label.startswith("com.apple."):
+        return None
+    if _has_disallowed_label_char(label):
+        return None
+
+    schedule_expr: Optional[str] = None
+    if "StartCalendarInterval" in data:
+        schedule_expr = _calendar_interval_to_cron(data["StartCalendarInterval"])
+    if schedule_expr is None and "StartInterval" in data:
+        interval = data["StartInterval"]
+        if _is_strict_int(interval) and interval > 0:
+            schedule_expr = f"every {interval}s"
+    if schedule_expr is None:
+        return None
+
+    sanitized = _SANITIZE_NAME_RE.sub("-", label).strip(".-") or "daemon"
+    digest = hashlib.sha256(f"{label}\0{schedule_expr}".encode("utf-8")).hexdigest()[:8]
+    job_key = f"launchd-{sanitized}-{digest}"[:MAX_JOB_KEY_LEN]
+    return {
+        "job_key": job_key,
+        "display_name": label[:MAX_DISPLAY_NAME_LEN],
+        "schedule_expr": schedule_expr[:MAX_SCHEDULE_EXPR_LEN],
+        "source": "launchd-daemons",
+    }
+
+
+def _discover_launchd_daemons(directory: Path = DEFAULT_LAUNCHD_DIR) -> List[Dict[str, str]]:
+    """Safely scan a macOS LaunchDaemons directory for scheduled .plist entries."""
+    if any(part.lower() == "launchagents" for part in directory.parts):
+        raise ValidationError(
+            "Refusing to scan LaunchAgents directory; only system LaunchDaemons are supported."
+        )
+    try:
+        link_stat = os.lstat(directory)
+    except OSError as exc:
+        raise ValidationError(
+            f"LaunchDaemons directory is unavailable: {exc.strerror or exc}."
+        ) from exc
+
+    if stat.S_ISLNK(link_stat.st_mode):
+        raise ValidationError("LaunchDaemons directory must not be a symlink.")
+    if not stat.S_ISDIR(link_stat.st_mode):
+        raise ValidationError("LaunchDaemons path must be a directory.")
+
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    try:
+        dir_fd = os.open(directory, dir_flags)
+    except OSError as exc:
+        raise ValidationError(
+            f"Cannot open LaunchDaemons directory: {exc.strerror or exc}."
+        ) from exc
+
+    candidates: List[Dict[str, str]] = []
+    file_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        dir_stat = os.fstat(dir_fd)
+        if not stat.S_ISDIR(dir_stat.st_mode):
+            raise ValidationError("LaunchDaemons path must be a directory.")
+        if dir_stat.st_ino != link_stat.st_ino or dir_stat.st_dev != link_stat.st_dev:
+            raise ValidationError(
+                "LaunchDaemons directory changed during open; refusing to scan."
+            )
+        try:
+            entries = sorted(os.listdir(dir_fd))
+        except OSError as exc:
+            raise ValidationError(
+                f"Cannot list LaunchDaemons directory: {exc.strerror or exc}."
+            ) from exc
+
+        for entry_name in entries:
+            if not entry_name.endswith(".plist"):
+                continue
+            if "/" in entry_name or "\x00" in entry_name:
+                continue
+            try:
+                file_fd = os.open(entry_name, file_flags, dir_fd=dir_fd)
+            except OSError:
+                continue
+            try:
+                file_stat = os.fstat(file_fd)
+                if not stat.S_ISREG(file_stat.st_mode):
+                    continue
+                if file_stat.st_size > MAX_PLIST_BYTES:
+                    continue
+                chunks: List[bytes] = []
+                total = 0
+                oversized = False
+                while True:
+                    chunk = os.read(file_fd, MAX_PLIST_BYTES + 1 - total)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total > MAX_PLIST_BYTES:
+                        oversized = True
+                        break
+                if oversized:
+                    continue
+                raw = b"".join(chunks)
+            except OSError:
+                continue
+            finally:
+                os.close(file_fd)
+
+            candidate = _parse_launchd_plist_bytes(raw)
+            if candidate is not None:
+                candidates.append(candidate)
+                if len(candidates) > MAX_DISCOVER_CANDIDATES:
+                    break
+    finally:
+        os.close(dir_fd)
+
+    return candidates
+
+
+def _discover_from_source(
+    source: str,
+    *,
+    launchd_dir: Optional[Path] = None,
+) -> List[Dict[str, str]]:
     """Run read-only local schedule discovery with minimal subprocess args."""
+    if source == "launchd-daemons":
+        target_dir = DEFAULT_LAUNCHD_DIR if launchd_dir is None else launchd_dir
+        return _discover_launchd_daemons(target_dir)
     if source == "crontab":
         cmd = ["crontab", "-l"]
     elif source == "systemd-user":
@@ -741,12 +985,17 @@ def _cmd_discover(args: argparse.Namespace) -> Tuple[int, Dict[str, Any]]:
             args.hostname, "hostname", max_len=MAX_HOSTNAME_LEN
         )
 
+    if args.launchd_dir is not None and args.source != "launchd-daemons":
+        raise ValidationError(
+            "--launchd-dir is only valid when used with --source launchd-daemons."
+        )
+
     if args.file is not None:
         candidates = _load_candidates_from_file(args.file)
     elif args.candidate is not None:
         candidates = _load_candidates_from_args(args.candidate)
     else:
-        candidates = _discover_from_source(args.source)
+        candidates = _discover_from_source(args.source, launchd_dir=args.launchd_dir)
 
     if not candidates:
         raise ValidationError("No discovery candidates to submit (1..200 required).")
@@ -950,6 +1199,16 @@ def build_parser() -> _SafeArgumentParser:
         "--source",
         choices=VALID_DISCOVER_SOURCES,
         help="Read-only local schedule source to scan safely.",
+    )
+    discover_parser.add_argument(
+        "--launchd-dir",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Optional directory of macOS LaunchDaemons .plist files "
+            "(only valid with --source launchd-daemons; default: /Library/LaunchDaemons)."
+        ),
     )
     discover_parser.set_defaults(handler=_cmd_discover)
 
