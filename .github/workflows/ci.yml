@@ -25,6 +25,9 @@ jobs:
       - name: Install locked dependencies
         run: uv sync --locked --extra dev
 
+      - name: Install Chromium for Playwright E2E
+        run: uv run playwright install --with-deps chromium
+
       - name: Run public hygiene check
         run: uv run python scripts/check_public_hygiene.py
 
