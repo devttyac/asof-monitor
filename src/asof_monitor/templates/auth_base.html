@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="same-origin">
+  <title>{% block title %}{{ app_name }}{% endblock %}</title>
+  <script>{{ prepaint_theme_script | safe }}</script>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <script src="/static/js/theme-toggle.js" defer></script>
+</head>
+<body class="auth-body">
+  <a class="auth-skip-link" href="#main-content">Skip to main content</a>
+  <div class="auth-shell">
+    <header class="auth-header">
+      <div class="auth-brand">
+        <svg class="auth-brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect class="auth-brand-mark-frame" x="1.5" y="1.5" width="29" height="29" rx="6"></rect>
+          <line class="auth-brand-mark-rule" x1="7" y1="16" x2="25" y2="16"></line>
+          <line class="auth-brand-mark-rule" x1="7" y1="22" x2="18" y2="22"></line>
+          <circle class="auth-brand-mark-accent" cx="10" cy="10" r="3"></circle>
+          <circle class="auth-brand-mark-healthy" cx="22" cy="22" r="2.5"></circle>
+        </svg>
+        <div class="auth-brand-text">
+          <span class="auth-brand-name">{{ app_name }}</span>
+          <span class="auth-brand-subtitle">Self-hosted scheduler monitoring</span>
+        </div>
+      </div>
+      <div class="auth-theme-toggle" role="group" aria-label="Color theme">
+        <button type="button" class="auth-theme-btn" data-theme-set="light" aria-pressed="false">Light</button>
+        <button type="button" class="auth-theme-btn" data-theme-set="dark" aria-pressed="true">Dark</button>
+      </div>
+    </header>
+    <main id="main-content" class="auth-main">
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="auth-footer">
+      <p class="auth-footer-note">Zero external telemetry &middot; Self-hosted</p>
+    </footer>
+  </div>
+</body>
+</html>

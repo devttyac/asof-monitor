@@ -1,0 +1,12 @@
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+.secret_key
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+data/
+.DS_Store

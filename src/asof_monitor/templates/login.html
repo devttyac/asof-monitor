@@ -1,0 +1,139 @@
+{% extends "auth_base.html" %}
+{% block title %}{% if step == "mfa" and mode == "recovery" %}Recovery Code — {{ app_name }}{% elif step == "mfa" %}Two-Factor Verification — {{ app_name }}{% else %}Sign In — {{ app_name }}{% endif %}{% endblock %}
+{% block content %}
+<section class="auth-card{% if error %} auth-card--alert{% endif %}" aria-labelledby="login-heading">
+  {% if step == "mfa" and mode == "recovery" %}
+  <div class="auth-eyebrow">
+    <span class="auth-led auth-led--alert" aria-hidden="true"></span>
+    <span>Account Recovery</span>
+  </div>
+  <h1 id="login-heading" class="auth-title">Use Recovery Code</h1>
+  <p class="auth-lead">Enter one of your single-use recovery codes to complete sign-in.</p>
+
+  {% if error %}
+  <div class="auth-alert" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/login/recovery" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="auth-field">
+      <label for="recovery_code" class="auth-label">Recovery Code</label>
+      <input
+        id="recovery_code"
+        name="recovery_code"
+        type="text"
+        class="auth-input auth-input--mono auth-input--code"
+        autocomplete="one-time-code"
+        autocapitalize="characters"
+        spellcheck="false"
+        placeholder="XXXX-XXXX-XXXX-XXXX"
+        aria-describedby="recovery-hint"
+        required
+        autofocus
+      >
+      <p id="recovery-hint" class="auth-hint">Each recovery code can only be used once.</p>
+    </div>
+
+    <button type="submit" class="auth-btn auth-btn--primary">Verify Recovery Code</button>
+  </form>
+
+  <div class="auth-secondary-action">
+    <a class="auth-link" href="/login/mfa">Use authenticator code instead</a>
+  </div>
+
+  {% elif step == "mfa" %}
+  <div class="auth-eyebrow">
+    <span class="auth-led auth-led--accent" aria-hidden="true"></span>
+    <span>Two-Factor Step</span>
+  </div>
+  <h1 id="login-heading" class="auth-title">Two-Factor Verification</h1>
+  <p class="auth-lead">Enter the 6-digit code from your authenticator app.</p>
+
+  {% if error %}
+  <div class="auth-alert" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/login/mfa" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="auth-field">
+      <label for="code" class="auth-label">6-digit code</label>
+      <input
+        id="code"
+        name="code"
+        type="text"
+        class="auth-input auth-input--mono auth-input--totp"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="6"
+        pattern="[0-9]{6}"
+        placeholder="000000"
+        aria-describedby="totp-hint"
+        required
+        autofocus
+      >
+      <p id="totp-hint" class="auth-hint">Codes refresh every 30 seconds.</p>
+    </div>
+
+    <button type="submit" class="auth-btn auth-btn--primary">Verify</button>
+  </form>
+
+  <div class="auth-secondary-action">
+    <a class="auth-link" href="/login/recovery">Use a recovery code</a>
+  </div>
+
+  {% else %}
+  <div class="auth-eyebrow">
+    <span class="auth-led auth-led--healthy" aria-hidden="true"></span>
+    <span>Operator Access</span>
+  </div>
+  <h1 id="login-heading" class="auth-title">Sign In</h1>
+  <p class="auth-lead">Sign in to inspect monitored jobs and alert delivery.</p>
+
+  {% if error %}
+  <div class="auth-alert" role="alert">{{ error }}</div>
+  {% endif %}
+
+  <form method="post" action="/login" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="auth-field">
+      <label for="username" class="auth-label">Username</label>
+      <input
+        id="username"
+        name="username"
+        type="text"
+        class="auth-input"
+        value="{{ username | default('') }}"
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
+        required
+        autofocus
+      >
+    </div>
+
+    <div class="auth-field">
+      <label for="password" class="auth-label">Password</label>
+      <input
+        id="password"
+        name="password"
+        type="password"
+        class="auth-input"
+        autocomplete="current-password"
+        required
+      >
+    </div>
+
+    <button type="submit" class="auth-btn auth-btn--primary"{% if not csrf_token %} disabled{% endif %}>Sign In</button>
+  </form>
+
+  {% if not csrf_token %}
+  <div class="auth-secondary-action">
+    <a class="auth-btn auth-btn--secondary" href="/login">Refresh Sign In</a>
+  </div>
+  {% endif %}
+  {% endif %}
+</section>
+{% endblock %}

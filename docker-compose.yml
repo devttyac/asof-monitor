@@ -1,0 +1,32 @@
+services:
+  asof-monitor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: asof-monitor:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=64m"
+    volumes:
+      - asof_data:/data
+    env_file:
+      - .env
+    environment:
+      ASOF_ENV: "${ASOF_ENV:-production}"
+      ASOF_DB_PATH: "${ASOF_DB_PATH:-/data/asof_monitor.db}"
+      ASOF_COOKIE_SECURE: "${ASOF_COOKIE_SECURE:-auto}"
+      ASOF_TRUSTED_PROXY_IPS: "${ASOF_TRUSTED_PROXY_IPS:-}"
+      ASOF_ALLOW_PRIVATE_WEBHOOKS: "${ASOF_ALLOW_PRIVATE_WEBHOOKS:-false}"
+      ASOF_KEY_ROTATION_WARN_DAYS: "${ASOF_KEY_ROTATION_WARN_DAYS:-90}"
+      ASOF_RUN_RETENTION_DAYS: "${ASOF_RUN_RETENTION_DAYS:-30}"
+      ASOF_AUDIT_RETENTION_DAYS: "${ASOF_AUDIT_RETENTION_DAYS:-90}"
+
+volumes:
+  asof_data: {}

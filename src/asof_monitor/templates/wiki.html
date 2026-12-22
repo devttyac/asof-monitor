@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% set active_nav = "wiki" %}
+
+{% block title %}Operator Guide &middot; {{ instance_settings.instance_name }}{% endblock %}
+{% block workspace_class %} app-workspace--wiki{% endblock %}
+
+{% block main %}
+<div class="content-container content-container--wiki">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Operator Guide</h1>
+      <p class="page-sub">Plain-English terminology, host CLI quick start, status troubleshooting, and security posture.</p>
+    </div>
+    <div class="header-meta">
+      <a class="btn btn--secondary btn--compact" href="/">Back to Overview</a>
+    </div>
+  </header>
+
+  <section class="panel" aria-labelledby="glossary-heading">
+    <div class="panel-head">
+      <h2 id="glossary-heading" class="panel-title">UI Terminology Glossary</h2>
+    </div>
+    <div class="wiki-body">
+      <dl class="glossary-grid">
+        <div class="glossary-item">
+          <dt>{{ labels.monitored_jobs }}</dt>
+          <dd>Scheduled jobs you have explicitly approved and are actively tracking for failures or missed runs.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.newly_detected_jobs }}</dt>
+          <dd>Unmonitored schedules reported by connected machines that are awaiting your approval before alerting starts.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.waiting_review }}</dt>
+          <dd>The queue state for discovered jobs that have not yet been adopted or dismissed.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.already_monitored }}</dt>
+          <dd>A discovered schedule that has been approved and moved into active tracking.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.first_run_buffer_hrs }}</dt>
+          <dd>Grace period in hours after adopting a job before its absence triggers a late alert.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.start_monitoring }}</dt>
+          <dd>Action that promotes a newly detected job into your active monitored list using the configured grace period.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.recent_runs }}</dt>
+          <dd>Chronological execution stream displaying completed, failed, and missed runs reported by your hosts.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.connected_machines }}</dt>
+          <dd>Hosts that have reported telemetry using a valid host API key; online status reflects activity within 15 minutes.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.mark_as_seen }}</dt>
+          <dd>Acknowledges a specific run event in the timeline without deleting history or pausing the underlying job.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.mute_missed_alerts }}</dt>
+          <dd>Temporarily silences alert notifications for the configured duration while maintenance or recovery is underway.</dd>
+        </div>
+        <div class="glossary-item">
+          <dt>{{ labels.host_api_keys }}</dt>
+          <dd>Scoped bearer credentials used exclusively by remote hosts to submit job status and discovery payloads.</dd>
+        </div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="cli-heading">
+    <div class="panel-head">
+      <h2 id="cli-heading" class="panel-title">Host CLI Quick Start (asof-host-ctl)</h2>
+    </div>
+    <div class="wiki-body wiki-stack">
+      <p class="panel-copy">Run <code>asof-host-ctl</code> on each scheduled host with your scoped key exported in <code>ASOF_API_KEY</code> or stored in a mode-<code>0600</code> file via <code>--credentials-file</code>. Commands target <code>--url</code> (or <code>ASOF_URL</code>).</p>
+
+      <div class="code-block">
+        <span class="code-label">Register a host</span>
+        <pre><code>asof-host-ctl register --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --hostname cron-01.internal</code></pre>
+      </div>
+
+      <div class="code-block">
+        <span class="code-label">Report a job run</span>
+        <pre><code>asof-host-ctl report-run --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --job-key nightly-backup --status succeeded --duration-ms 4210</code></pre>
+      </div>
+
+      <div class="code-block">
+        <span class="code-label">Discover unmonitored schedules</span>
+        <pre><code>asof-host-ctl discover --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --source crontab</code></pre>
+      </div>
+
+      <div class="code-block">
+        <span class="code-label">Verify connectivity and key scope</span>
+        <pre><code>asof-host-ctl check --url &lt;monitor-origin&gt; --machine-id prod-cron-01 --auth</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="troubleshooting-heading">
+    <div class="panel-head">
+      <h2 id="troubleshooting-heading" class="panel-title">Troubleshooting &amp; HTTP Status Codes</h2>
+    </div>
+    <div class="jobs-table-wrap">
+      <table class="jobs-table wiki-table">
+        <thead>
+          <tr>
+            <th scope="col">Status</th>
+            <th scope="col">Meaning</th>
+            <th scope="col">Recommended Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="badge badge--alert">401 Unauthorized</span></td>
+            <td>Missing, expired, or revoked Host API Key or session cookie.</td>
+            <td>Confirm the host sends the current unrevoked key, or sign in again in the browser.</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge--alert">403 Forbidden</span></td>
+            <td>Key scope does not match the target machine, or CSRF/admin check failed.</td>
+            <td>Issue a key scoped to the target machine or leave scope set to all machines.</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge--alert">413 Payload Too Large</span></td>
+            <td>Submitted run summary or discovery payload exceeded the safety size limit.</td>
+            <td>Shorten log summaries and send only concise status metadata per execution.</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge--alert">429 Rate Limited</span></td>
+            <td>Too many authentication attempts or repeated requests inside the window.</td>
+            <td>Wait for the Retry-After interval before retrying the request.</td>
+          </tr>
+          <tr>
+            <td><span class="badge badge--alert">Webhook Failed</span></td>
+            <td>Destination returned a non-2xx status, timed out, or failed address policy checks.</td>
+            <td>Verify reachability and review private-range webhook settings on the admin console.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="posture-heading">
+    <div class="panel-head">
+      <h2 id="posture-heading" class="panel-title">Security Posture</h2>
+    </div>
+    <div class="wiki-body wiki-stack">
+      <p class="panel-copy">
+        Rotate issued {{ labels.host_api_keys }} every <strong>{{ key_rotation_warn_days }} days</strong>. Keys past that threshold display a burnished amber warning badge in the admin console until revoked and replaced.
+      </p>
+      <p class="panel-copy">
+        ASOF Monitor is self-hosted with bundled fonts and scripts, stores data locally, enforces strict Content Security Policy headers, and emits zero external telemetry.
+      </p>
+    </div>
+  </section>
+</div>
+{% endblock %}

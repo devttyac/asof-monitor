@@ -1,0 +1,77 @@
+{% extends "auth_base.html" %}
+{% block title %}Setup — {{ app_name }}{% endblock %}
+{% block content %}
+<section class="auth-card{% if error %} auth-card--alert{% endif %}" aria-labelledby="setup-heading">
+  <div class="auth-eyebrow">
+    <span class="auth-led auth-led--accent" aria-hidden="true"></span>
+    <span>First-Run Setup</span>
+  </div>
+  <h1 id="setup-heading" class="auth-title">Initial Administrator Setup</h1>
+  <p class="auth-lead">Create the primary administrator account for this instance.</p>
+
+  {% if error %}
+  <div class="auth-alert" role="alert">{{ error }}</div>
+  {% endif %}
+
+  {% if csrf_token %}
+  <form method="post" action="/setup" class="auth-form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+    <div class="auth-field">
+      <label for="username" class="auth-label">Username</label>
+      <input
+        id="username"
+        name="username"
+        type="text"
+        class="auth-input"
+        value="{{ username | default('') }}"
+        autocomplete="username"
+        autocapitalize="none"
+        spellcheck="false"
+        minlength="3"
+        maxlength="64"
+        pattern="[A-Za-z0-9_.\-]{3,64}"
+        aria-describedby="username-hint"
+        required
+        autofocus
+      >
+      <p id="username-hint" class="auth-hint">3 to 64 characters: letters, digits, underscores, dots, or hyphens.</p>
+    </div>
+
+    <div class="auth-field">
+      <label for="password" class="auth-label">Password</label>
+      <input
+        id="password"
+        name="password"
+        type="password"
+        class="auth-input"
+        autocomplete="new-password"
+        minlength="12"
+        aria-describedby="password-hint"
+        required
+      >
+      <p id="password-hint" class="auth-hint">Minimum 12 characters. Stored with Argon2id.</p>
+    </div>
+
+    <div class="auth-field">
+      <label for="password_confirm" class="auth-label">Confirm Password</label>
+      <input
+        id="password_confirm"
+        name="password_confirm"
+        type="password"
+        class="auth-input"
+        autocomplete="new-password"
+        minlength="12"
+        required
+      >
+    </div>
+
+    <button type="submit" class="auth-btn auth-btn--primary">Create Administrator</button>
+  </form>
+  {% else %}
+  <div class="auth-secondary-action">
+    <a class="auth-btn auth-btn--secondary" href="/login">Go to Sign In</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

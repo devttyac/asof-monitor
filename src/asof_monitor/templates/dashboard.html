@@ -1,0 +1,525 @@
+{% extends "base.html" %}
+{% set active_nav = "overview" %}
+
+{% block title %}Operations Overview &middot; {{ instance_settings.instance_name }}{% endblock %}
+{% block shell_class %}app-shell--with-rail{% endblock %}
+
+{% block main %}
+<div class="status-banner status-banner--alert" role="alert" data-degraded-banner hidden>
+  <span class="status-banner-text" data-degraded-text>Unable to refresh live telemetry. Showing last loaded snapshot.</span>
+  <button type="button" class="btn btn--secondary btn--compact" data-retry-btn>Retry</button>
+</div>
+
+<header class="page-header">
+  <div>
+    <h1 class="page-title">Operations Overview</h1>
+    <p class="page-sub">
+      <span class="live-tag">
+        <span class="led {% if kpis.active_alerts_count > 0 %}led--alert{% else %}led--healthy{% endif %}" aria-hidden="true"></span>
+        <span>{% if kpis.active_alerts_count > 0 %}Attention Needed{% else %}All Clear{% endif %}</span>
+      </span>
+      <span aria-hidden="true">&middot;</span>
+      <span>{{ instance_settings.instance_name }}</span>
+    </p>
+  </div>
+  <div class="header-meta">
+    <span class="meta-chip">{{ display_timezone }}</span>
+    {% if alert_channel_enabled %}
+    <span class="meta-chip meta-chip--healthy">
+      <span class="led led--healthy" aria-hidden="true"></span>
+      <span>Alerts active</span>
+    </span>
+    {% else %}
+    <span class="meta-chip">
+      <span class="led led--paused" aria-hidden="true"></span>
+      <span>Alerts unconfigured</span>
+    </span>
+    {% endif %}
+  </div>
+</header>
+
+<section class="instrument-bar" aria-label="Operational summary">
+  <div class="metric-cell metric-cell--alert">
+    <div class="metric-top">
+      <span class="metric-label">Active Alerts</span>
+      <span class="led {% if kpis.active_alerts_count > 0 %}led--alert{% else %}led--healthy{% endif %}" aria-hidden="true"></span>
+    </div>
+    <p class="metric-value">{{ kpis.active_alerts_count }}</p>
+    <p class="metric-foot metric-foot--mono">
+      {{ kpis.failed_count }} failed &middot; {{ kpis.healthy_count }} healthy &middot; {{ kpis.late_count }} late &middot; {{ kpis.paused_count }} paused = {{ kpis.total_jobs }}
+    </p>
+  </div>
+
+  <div class="metric-cell">
+    <div class="metric-top">
+      <span class="metric-label">{{ labels.waiting_review }}</span>
+      {% if kpis.waiting_review_count > 0 %}
+      <span class="led led--accent" aria-hidden="true"></span>
+      {% else %}
+      <span class="led led--paused" aria-hidden="true"></span>
+      {% endif %}
+    </div>
+    <p class="metric-value">{{ kpis.waiting_review_count }}</p>
+    <p class="metric-foot">
+      {% if kpis.waiting_review_count > 0 %}
+      <a class="text-link" href="#newly-detected">Review detected jobs &rarr;</a>
+      {% else %}
+      <span>Queue clear</span>
+      {% endif %}
+    </p>
+  </div>
+
+  <div class="metric-cell">
+    <div class="metric-top">
+      <span class="metric-label">{{ labels.connected_machines }}</span>
+      <span class="led {% if kpis.machines_online_count > 0 %}led--healthy{% else %}led--paused{% endif %}" aria-hidden="true"></span>
+    </div>
+    <p class="metric-value">{{ kpis.machines_online_count }} / {{ kpis.machines_total_count }}</p>
+    <p class="metric-foot">Reported within 15 min</p>
+  </div>
+</section>
+
+<section id="monitored-jobs" class="panel" aria-labelledby="monitored-jobs-heading">
+  <div class="panel-head">
+    <div class="panel-title-wrap">
+      <h2 id="monitored-jobs-heading" class="panel-title">{{ labels.monitored_jobs }}</h2>
+      <span class="count-chip">{{ kpis.total_jobs }}</span>
+    </div>
+
+    <nav class="filter-tabs" aria-label="Filter monitored jobs by status">
+      <a class="filter-tab{% if active_tab == 'all' %} is-active{% endif %}" href="/?tab=all"{% if active_tab == 'all' %} aria-current="page"{% endif %}>
+        All <span class="tab-count">({{ kpis.total_jobs }})</span>
+      </a>
+      <a class="filter-tab{% if active_tab == 'failed' %} is-active{% endif %}" href="/?tab=failed"{% if active_tab == 'failed' %} aria-current="page"{% endif %}>
+        Failed <span class="tab-count">({{ kpis.failed_count }})</span>
+      </a>
+      <a class="filter-tab{% if active_tab == 'healthy' %} is-active{% endif %}" href="/?tab=healthy"{% if active_tab == 'healthy' %} aria-current="page"{% endif %}>
+        Healthy <span class="tab-count">({{ kpis.healthy_count }})</span>
+      </a>
+      <a class="filter-tab{% if active_tab == 'late' %} is-active{% endif %}" href="/?tab=late"{% if active_tab == 'late' %} aria-current="page"{% endif %}>
+        Late <span class="tab-count">({{ kpis.late_count }})</span>
+      </a>
+      <a class="filter-tab{% if active_tab == 'paused' %} is-active{% endif %}" href="/?tab=paused"{% if active_tab == 'paused' %} aria-current="page"{% endif %}>
+        Paused <span class="tab-count">({{ kpis.paused_count }})</span>
+      </a>
+    </nav>
+  </div>
+
+  {% if jobs %}
+  <div class="jobs-table-wrap">
+    <table class="jobs-table">
+      <thead>
+        <tr>
+          <th scope="col">Job</th>
+          <th scope="col">Status</th>
+          <th scope="col">Schedule</th>
+          <th scope="col">Cadence</th>
+          <th scope="col">Latest Run</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for job in jobs %}
+        <tr class="{% if job.status == 'failed' %}is-alert-row{% endif %}">
+          <td>
+            <div class="cell-job">
+              <span class="led {% if job.status == 'failed' %}led--alert{% elif job.status == 'late' %}led--accent{% elif job.status == 'healthy' %}led--healthy{% else %}led--paused{% endif %}" aria-hidden="true"></span>
+              <div class="cell-job-copy">
+                <span class="cell-job-name">{{ job.display_name }}</span>
+                <span class="cell-sub mono">{{ job.machine_display_name }} &middot; {{ job.job_slug }}</span>
+              </div>
+            </div>
+          </td>
+          <td>
+            <div class="status-cell">
+              {% if job.status == 'failed' %}
+              <span class="badge badge--alert">Failed</span>
+              {% elif job.status == 'late' %}
+              <span class="badge badge--amber">Late</span>
+              {% elif job.status == 'healthy' %}
+              <span class="badge badge--healthy">Healthy</span>
+              {% else %}
+              <span class="badge badge--paused">Paused</span>
+              {% endif %}
+              {% if job.is_muted %}
+              <span class="badge badge--paused">Muted</span>
+              {% endif %}
+            </div>
+          </td>
+          <td>
+            <span class="mono cell-cron">{{ job.schedule_expr }}</span>
+          </td>
+          <td class="spark-cell">
+            <svg class="spark-svg" viewBox="0 0 120 24" width="96" height="24" role="img" aria-label="Recent run cadence for {{ job.display_name }}">
+              <line class="spark-baseline" x1="4" y1="12" x2="116" y2="12"></line>
+              {% if job.status == 'paused' %}
+              <line class="spark-line-paused" x1="4" y1="12" x2="116" y2="12"></line>
+              {% elif job.status == 'failed' %}
+              <polyline class="spark-line-alert" points="{{ job.sparkline_polyline }}"></polyline>
+              {% for pt in job.sparkline_points %}
+                {% if pt.status == 'failed' or pt.status == 'missed' %}
+                <circle class="spark-dot-alert" cx="{{ pt.x }}" cy="{{ pt.y }}" r="2.2"></circle>
+                {% endif %}
+              {% endfor %}
+              {% elif job.status == 'late' %}
+              <polyline class="spark-line-amber" points="{{ job.sparkline_polyline }}"></polyline>
+              {% for pt in job.sparkline_points %}
+                {% if pt.status == 'failed' or pt.status == 'missed' %}
+                <circle class="spark-dot-amber" cx="{{ pt.x }}" cy="{{ pt.y }}" r="2.2"></circle>
+                {% endif %}
+              {% endfor %}
+              {% else %}
+              <polyline class="spark-line-healthy" points="{{ job.sparkline_polyline }}"></polyline>
+              {% set last_pt = job.sparkline_points[-1] %}
+              <circle class="spark-dot-healthy" cx="{{ last_pt.x }}" cy="{{ last_pt.y }}" r="2"></circle>
+              {% endif %}
+            </svg>
+          </td>
+          <td>
+            {% if job.latest_run %}
+            <span class="mono cell-last{% if job.status == 'failed' %} cell-last--alert{% endif %}">{{ job.latest_run.recorded_at }}</span>
+            {% if job.latest_run.duration_ms is not none %}
+            <span class="cell-sub mono">
+              {% if job.latest_run.duration_ms >= 1000 %}
+              {{ "%.1f"|format(job.latest_run.duration_ms / 1000) }}s
+              {% else %}
+              {{ job.latest_run.duration_ms }}ms
+              {% endif %}
+            </span>
+            {% endif %}
+            {% else %}
+            <span class="cell-sub">Awaiting first run</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <ul class="jobs-cards" aria-label="{{ labels.monitored_jobs }} list">
+    {% for job in jobs %}
+    <li class="job-card{% if job.status == 'failed' %} is-alert-card{% endif %}">
+      <div class="job-card-top">
+        <div class="cell-job">
+          <span class="led {% if job.status == 'failed' %}led--alert{% elif job.status == 'late' %}led--accent{% elif job.status == 'healthy' %}led--healthy{% else %}led--paused{% endif %}" aria-hidden="true"></span>
+          <div class="cell-job-copy">
+            <span class="cell-job-name">{{ job.display_name }}</span>
+            <span class="cell-sub mono">{{ job.machine_display_name }} &middot; {{ job.job_slug }}</span>
+          </div>
+        </div>
+        <div class="status-cell">
+          {% if job.status == 'failed' %}
+          <span class="badge badge--alert">Failed</span>
+          {% elif job.status == 'late' %}
+          <span class="badge badge--amber">Late</span>
+          {% elif job.status == 'healthy' %}
+          <span class="badge badge--healthy">Healthy</span>
+          {% else %}
+          <span class="badge badge--paused">Paused</span>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="job-card-spark-row">
+        <svg class="spark-svg spark-svg--mobile" viewBox="0 0 120 24" width="144" height="24" role="img" aria-label="Recent run cadence for {{ job.display_name }}">
+          <line class="spark-baseline" x1="4" y1="12" x2="116" y2="12"></line>
+          {% if job.status == 'paused' %}
+          <line class="spark-line-paused" x1="4" y1="12" x2="116" y2="12"></line>
+          {% elif job.status == 'failed' %}
+          <polyline class="spark-line-alert" points="{{ job.sparkline_polyline }}"></polyline>
+          {% for pt in job.sparkline_points %}
+            {% if pt.status == 'failed' or pt.status == 'missed' %}
+            <circle class="spark-dot-alert" cx="{{ pt.x }}" cy="{{ pt.y }}" r="2.2"></circle>
+            {% endif %}
+          {% endfor %}
+          {% elif job.status == 'late' %}
+          <polyline class="spark-line-amber" points="{{ job.sparkline_polyline }}"></polyline>
+          {% else %}
+          <polyline class="spark-line-healthy" points="{{ job.sparkline_polyline }}"></polyline>
+          {% endif %}
+        </svg>
+        <div class="job-card-cadence">
+          <span class="mono">{{ job.schedule_expr }}</span>
+          <span class="cell-sub mono">
+            {% if job.latest_run %}{{ job.sparkline_points | length }} runs tracked{% else %}No runs yet{% endif %}
+          </span>
+        </div>
+      </div>
+
+      <div class="job-card-foot">
+        <span class="cell-sub mono">
+          {% if job.latest_run %}{{ job.latest_run.recorded_at }}{% else %}Awaiting first run{% endif %}
+        </span>
+        {% if job.is_muted %}
+        <span class="badge badge--paused">Muted</span>
+        {% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="empty-state">
+    <p class="empty-title">No monitored jobs match this view.</p>
+    <p class="empty-copy">
+      {% if active_tab != 'all' %}
+      Try switching back to all jobs to inspect the full schedule list.
+      {% else %}
+      Register a host and report jobs or review newly detected candidates below.
+      {% endif %}
+    </p>
+  </div>
+  {% endif %}
+
+  <div class="panel-foot">
+    <div class="legend-row">
+      <span class="legend-item"><span class="led led--healthy" aria-hidden="true"></span>Healthy</span>
+      <span class="legend-item"><span class="led led--accent" aria-hidden="true"></span>Late</span>
+      <span class="legend-item"><span class="led led--alert" aria-hidden="true"></span>Failed</span>
+      <span class="legend-item"><span class="led led--paused" aria-hidden="true"></span>Paused</span>
+    </div>
+    {% if active_tab != 'all' %}
+    <a class="text-link" href="/?tab=all">View all {{ kpis.total_jobs }} jobs &rarr;</a>
+    {% else %}
+    <span class="mono panel-foot-count">Showing {{ jobs | length }} of {{ kpis.total_jobs }}</span>
+    {% endif %}
+  </div>
+</section>
+
+<section id="newly-detected" class="spotlight" aria-labelledby="newly-detected-heading">
+  <div class="spotlight-head">
+    <div class="spotlight-title-wrap">
+      <h2 id="newly-detected-heading" class="panel-title">{{ labels.newly_detected_jobs }}</h2>
+      <span class="count-chip{% if waiting_count > 0 %} count-chip--amber{% endif %}">
+        {{ waiting_count }} {{ labels.waiting_review | lower }}
+      </span>
+    </div>
+  </div>
+
+  <div class="spotlight-body">
+    {% if spotlight_candidate %}
+    <div class="spotlight-row">
+      <div class="spotlight-job">
+        <span class="led led--accent" aria-hidden="true"></span>
+        <div class="spotlight-copy">
+          <p class="spotlight-name">
+            <span class="mono job-slug">{{ spotlight_candidate.job_slug }}</span>
+            <span class="spotlight-sep">on</span>
+            <span class="mono host-inline">{{ spotlight_candidate.machine_display_name }}</span>
+          </p>
+          <p class="spotlight-meta">
+            <span class="code-chip">{{ spotlight_candidate.schedule_expr }}</span>
+            <span>Detected {{ spotlight_candidate.last_detected_at }}</span>
+          </p>
+        </div>
+      </div>
+
+      <form method="post" action="/jobs/adopt" class="spotlight-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="candidate_id" value="{{ spotlight_candidate.id }}">
+        <label class="buffer-field" for="spotlight-buffer">
+          <span class="buffer-label">{{ labels.first_run_buffer_hrs }}</span>
+          <input
+            id="spotlight-buffer"
+            class="buffer-input"
+            type="number"
+            name="first_run_buffer_hrs"
+            min="0"
+            value="{{ default_buffer_hrs }}"
+            required
+          >
+        </label>
+        <button type="submit" class="btn btn--primary">{{ labels.start_monitoring }}</button>
+      </form>
+    </div>
+
+    {% if waiting_candidates | length > 1 %}
+    <details class="spotlight-drawer">
+      <summary class="spotlight-summary">
+        View {{ (waiting_candidates | length) - 1 }} more {{ labels.waiting_review | lower }}
+      </summary>
+      <ul class="candidate-list">
+        {% for cand in waiting_candidates[1:] %}
+        <li class="candidate-item">
+          <div class="spotlight-copy">
+            <p class="spotlight-name">
+              <span class="mono job-slug">{{ cand.job_slug }}</span>
+              <span class="spotlight-sep">on</span>
+              <span class="mono host-inline">{{ cand.machine_display_name }}</span>
+            </p>
+            <p class="spotlight-meta">
+              <span class="code-chip">{{ cand.schedule_expr }}</span>
+              <span>Detected {{ cand.last_detected_at }}</span>
+            </p>
+          </div>
+          <form method="post" action="/jobs/adopt" class="spotlight-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="candidate_id" value="{{ cand.id }}">
+            <label class="buffer-field" for="cand-buffer-{{ cand.id }}">
+              <span class="buffer-label">{{ labels.first_run_buffer_hrs }}</span>
+              <input
+                id="cand-buffer-{{ cand.id }}"
+                class="buffer-input"
+                type="number"
+                name="first_run_buffer_hrs"
+                min="0"
+                value="{{ default_buffer_hrs }}"
+                required
+              >
+            </label>
+            <button type="submit" class="btn btn--secondary">{{ labels.start_monitoring }}</button>
+          </form>
+        </li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+    {% else %}
+    <p class="spotlight-empty">No new unmonitored jobs reported.</p>
+    {% endif %}
+  </div>
+</section>
+
+<section id="connected-machines" class="machines-section" aria-labelledby="connected-machines-heading">
+  <div class="machines-head">
+    <h2 id="connected-machines-heading" class="panel-title">{{ labels.connected_machines }}</h2>
+    <span class="mono machines-summary">{{ kpis.machines_online_count }} online / {{ kpis.machines_total_count }} total</span>
+  </div>
+
+  {% if machines %}
+  <ul class="rack-strip">
+    {% for machine in machines %}
+    <li class="host-card">
+      <div class="host-top">
+        <span class="host-id">
+          <span class="led {% if machine.is_online %}led--healthy{% else %}led--alert{% endif %}" aria-hidden="true"></span>
+          <span class="host-name">{{ machine.display_name }}</span>
+        </span>
+        {% if machine.is_online %}
+        <span class="badge badge--healthy">Online</span>
+        {% else %}
+        <span class="badge badge--alert">Offline</span>
+        {% endif %}
+      </div>
+      <p class="host-slug mono">{{ machine.machine_slug }}</p>
+      <div class="host-meta">
+        <span>{{ machine.os_info or "OS unspecified" }}</span>
+        <span class="mono">{{ machine.last_seen_at }}</span>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <div class="panel empty-state">
+    <p class="empty-title">No connected machines yet.</p>
+    <p class="empty-copy">Connect a host using the operator guide to start receiving heartbeats.</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block right_rail %}
+<aside class="live-timeline" aria-label="{{ labels.recent_runs }} and alert controls">
+  <div class="timeline-head">
+    <div class="timeline-title-row">
+      <h2 class="panel-title">{{ labels.recent_runs }}</h2>
+      <span class="count-chip">{{ recent_runs | length }}</span>
+    </div>
+    <p class="timeline-sub">Latest job executions and operational alerts.</p>
+    <form method="post" action="/alerts/mute" class="timeline-action-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="hours" value="{{ default_mute_hours }}">
+      <button type="submit" class="btn btn--secondary btn--full">
+        {{ labels.mute_missed_alerts }} ({{ default_mute_hours }}h)
+      </button>
+    </form>
+  </div>
+
+  <div class="timeline-scroll-wrap">
+    <div class="timeline-scroll">
+      {% if recent_runs %}
+      <ol class="run-stream">
+        {% for run in recent_runs %}
+        {% set is_alert_run = run.status in ('failed', 'missed') %}
+        <li class="run-event{% if is_alert_run and not run.seen_at %} run-event--alert{% endif %}{% if run.seen_at %} is-seen{% endif %}">
+          <span class="run-node {% if run.status == 'failed' %}run-node--alert{% elif run.status == 'missed' %}run-node--amber{% elif run.status == 'succeeded' %}run-node--healthy{% else %}run-node--paused{% endif %}" aria-hidden="true"></span>
+          <div class="run-event-top">
+            <div class="run-event-id-stack">
+              <span class="run-event-title">{{ run.job_display_name }}</span>
+              <span class="run-event-meta mono">{{ run.machine_slug }} &middot; #{{ run.id }}</span>
+            </div>
+            {% if run.status == 'failed' %}
+            <span class="badge badge--alert">Failed</span>
+            {% elif run.status == 'missed' %}
+            <span class="badge badge--amber">Missed</span>
+            {% elif run.status == 'succeeded' %}
+            <span class="badge badge--healthy">Succeeded</span>
+            {% else %}
+            <span class="badge badge--paused">{{ run.status | capitalize }}</span>
+            {% endif %}
+          </div>
+
+          <p class="run-event-time mono">
+            <span>{{ run.recorded_at }}</span>
+            {% if run.duration_ms is not none %}
+            <span aria-hidden="true">&middot;</span>
+            <span>
+              {% if run.duration_ms >= 1000 %}
+              {{ "%.1f"|format(run.duration_ms / 1000) }}s
+              {% else %}
+              {{ run.duration_ms }}ms
+              {% endif %}
+            </span>
+            {% endif %}
+          </p>
+
+          {% if run.summary %}
+          <p class="run-event-detail">{{ run.summary }}</p>
+          {% endif %}
+
+          <div class="run-event-foot">
+            {% if not run.seen_at %}
+            <form method="post" action="/runs/{{ run.id }}/mark-seen" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn--secondary btn--compact">{{ labels.mark_as_seen }}</button>
+            </form>
+            {% else %}
+            <span class="run-seen-tag mono">Seen</span>
+            {% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <div class="empty-state">
+        <p class="empty-title">No runs recorded yet.</p>
+        <p class="empty-copy">Executions reported by connected machines will appear here.</p>
+      </div>
+      {% endif %}
+    </div>
+    <div class="timeline-fade" aria-hidden="true"></div>
+  </div>
+
+  <section id="alert-channels" class="channel-dock" aria-label="Alert channel status">
+    <div class="channel-head">
+      <span class="channel-label">Alert Channel</span>
+      <span class="channel-state{% if alert_channel_enabled %} is-enabled{% endif %}">
+        <span class="led {% if alert_channel_enabled %}led--healthy{% else %}led--paused{% endif %}" aria-hidden="true"></span>
+        <span>{% if alert_channel_enabled %}Configured{% else %}Not configured{% endif %}</span>
+      </span>
+    </div>
+
+    {% if alert_test == 'ok' %}
+    <p class="inline-notice inline-notice--healthy" role="status">Test alert delivered.</p>
+    {% elif alert_test == 'none' %}
+    <p class="inline-notice inline-notice--amber" role="status">No enabled alert webhook configured.</p>
+    {% elif alert_test == 'failed' %}
+    <p class="inline-notice inline-notice--alert" role="alert">Test alert failed to deliver.</p>
+    {% endif %}
+
+    <form method="post" action="/alerts/test">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button type="submit" class="btn btn--secondary btn--full">Send Test Alert</button>
+    </form>
+  </section>
+</aside>
+{% endblock %}

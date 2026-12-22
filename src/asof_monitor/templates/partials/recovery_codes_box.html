@@ -1,0 +1,48 @@
+<div class="recovery-box" role="region" aria-labelledby="recovery-codes-heading">
+  <div class="recovery-warning" role="alert">
+    <span class="led led--alert" aria-hidden="true"></span>
+    <div>
+      <p id="recovery-codes-heading" class="recovery-warning-title">Save your recovery codes now</p>
+      <p class="recovery-warning-copy">
+        These 10 codes are mandatory, single-use, and shown <strong>once only</strong>. Store them offline in a password manager before leaving this page.
+      </p>
+    </div>
+  </div>
+
+  <ol class="recovery-grid" data-recovery-codes>
+    {% for code in recovery_codes %}
+    <li class="recovery-code-item"><code class="recovery-code" data-recovery-code>{{ code }}</code></li>
+    {% endfor %}
+  </ol>
+
+  <div class="recovery-actions">
+    <button type="button" class="btn btn--secondary" data-copy-codes>Copy All</button>
+    <button type="button" class="btn btn--secondary" data-download-codes>Download .txt</button>
+    <span class="codes-status" data-codes-status role="status" aria-live="polite"></span>
+  </div>
+
+  {% if recovery_in_confirm_form %}
+  <label class="checkbox-row" for="saved_confirmation">
+    <input
+      id="saved_confirmation"
+      class="checkbox-input"
+      type="checkbox"
+      name="saved_confirmation"
+      value="true"
+      required
+      data-saved-confirmation
+    >
+    <span>I have saved my recovery codes</span>
+  </label>
+  {% else %}
+  <label class="checkbox-row" for="recovery_ack_regen">
+    <input
+      id="recovery_ack_regen"
+      class="checkbox-input"
+      type="checkbox"
+      data-codes-ack
+    >
+    <span>I have saved my new recovery codes</span>
+  </label>
+  {% endif %}
+</div>

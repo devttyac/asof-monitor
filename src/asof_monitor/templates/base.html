@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="same-origin">
+  <title>{% block title %}{{ instance_settings.instance_name if instance_settings else app_name }}{% endblock %}</title>
+  <script>{{ prepaint_theme_script | safe }}</script>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/theme-toggle.js" defer></script>
+  <script src="/static/js/dashboard.js" defer></script>
+  {% block scripts %}{% endblock %}
+</head>
+<body class="app-body">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="mobile-header" aria-label="Mobile navigation bar">
+    <div class="mobile-header-left">
+      <button
+        type="button"
+        class="mobile-menu-btn"
+        data-nav-toggle
+        aria-expanded="false"
+        aria-controls="command-rail"
+        aria-label="Open navigation menu"
+      >
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="20" y2="17"></line>
+        </svg>
+      </button>
+      <a class="brand brand--compact" href="/">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect class="brand-mark-frame" x="1.5" y="1.5" width="29" height="29" rx="6"></rect>
+          <line class="brand-mark-rule" x1="7" y1="16" x2="25" y2="16"></line>
+          <line class="brand-mark-rule" x1="7" y1="22" x2="18" y2="22"></line>
+          <circle class="brand-mark-accent" cx="10" cy="10" r="3"></circle>
+          <circle class="brand-mark-healthy" cx="22" cy="22" r="2.5"></circle>
+        </svg>
+        <span class="brand-name">{{ app_name }}</span>
+      </a>
+    </div>
+    <div class="theme-switch theme-switch--compact" role="group" aria-label="Color theme">
+      <button type="button" class="theme-btn" data-theme-set="light" aria-pressed="false">Light</button>
+      <button type="button" class="theme-btn" data-theme-set="dark" aria-pressed="true">Dark</button>
+    </div>
+  </header>
+
+  <div class="rail-backdrop" data-nav-close hidden></div>
+
+  <div class="app-shell {% block shell_class %}{% endblock %}">
+    <aside id="command-rail" class="command-rail" aria-label="Primary navigation">
+      <div class="rail-top">
+        <a class="brand" href="/">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <rect class="brand-mark-frame" x="1.5" y="1.5" width="29" height="29" rx="6"></rect>
+            <line class="brand-mark-rule" x1="7" y1="16" x2="25" y2="16"></line>
+            <line class="brand-mark-rule" x1="7" y1="22" x2="18" y2="22"></line>
+            <circle class="brand-mark-accent" cx="10" cy="10" r="3"></circle>
+            <circle class="brand-mark-healthy" cx="22" cy="22" r="2.5"></circle>
+          </svg>
+          <span class="brand-copy">
+            <span class="brand-name">{{ app_name }}</span>
+            <span class="brand-sub">{{ instance_settings.instance_name if instance_settings else "Operations" }}</span>
+          </span>
+        </a>
+        <button
+          type="button"
+          class="rail-close-btn"
+          data-nav-close
+          aria-label="Close navigation menu"
+        >
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <nav class="rail-nav" aria-label="Operations">
+        <p class="rail-section-label">Operations</p>
+        <ul class="nav-list">
+          <li>
+            <a class="nav-link{% if active_nav == 'overview' %} is-active{% endif %}" href="/"{% if active_nav == 'overview' %} aria-current="page"{% endif %}>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="3" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="3" width="7" height="7" rx="1"></rect>
+                <rect x="3" y="14" width="7" height="7" rx="1"></rect>
+                <rect x="14" y="14" width="7" height="7" rx="1"></rect>
+              </svg>
+              <span>Overview</span>
+            </a>
+          </li>
+          <li>
+            <a class="nav-link" href="/#monitored-jobs" data-nav-anchor>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <polyline points="3 12 7 12 10 5 14 19 17 12 21 12"></polyline>
+              </svg>
+              <span>{{ labels.monitored_jobs }}</span>
+              {% if kpis is defined and kpis.total_jobs is defined %}
+              <span class="nav-count">{{ kpis.total_jobs }}</span>
+              {% endif %}
+            </a>
+          </li>
+          <li>
+            <a class="nav-link" href="/#newly-detected" data-nav-anchor>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <circle cx="11" cy="11" r="7"></circle>
+                <line x1="16.5" y1="16.5" x2="21" y2="21"></line>
+              </svg>
+              <span>Newly Detected</span>
+              {% if waiting_count is defined and waiting_count > 0 %}
+              <span class="nav-count nav-count--amber">{{ waiting_count }}</span>
+              {% endif %}
+            </a>
+          </li>
+          <li>
+            <a class="nav-link" href="/#connected-machines" data-nav-anchor>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <rect x="3" y="4" width="18" height="6" rx="1"></rect>
+                <rect x="3" y="14" width="18" height="6" rx="1"></rect>
+                <circle cx="7" cy="7" r="1"></circle>
+                <circle cx="7" cy="17" r="1"></circle>
+              </svg>
+              <span>{{ labels.connected_machines }}</span>
+            </a>
+          </li>
+          <li>
+            <a class="nav-link" href="/#alert-channels" data-nav-anchor>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"></path>
+                <path d="M13.7 21a2 2 0 0 1-3.4 0"></path>
+              </svg>
+              <span>Alert Channels</span>
+            </a>
+          </li>
+        </ul>
+      </nav>
+
+      <div class="rail-dock">
+        <div>
+          <span class="dock-label">Theme</span>
+          <div class="theme-switch" role="group" aria-label="Color theme">
+            <button type="button" class="theme-btn" data-theme-set="light" aria-pressed="false">Light</button>
+            <button type="button" class="theme-btn" data-theme-set="dark" aria-pressed="true">Dark</button>
+          </div>
+        </div>
+
+        <ul class="nav-list">
+          {% if user is defined and user.role_id == 'admin' %}
+          <li>
+            <a class="nav-link{% if active_nav == 'admin' %} is-active{% endif %}" href="/admin"{% if active_nav == 'admin' %} aria-current="page"{% endif %}>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M12 2l7 4v6c0 5-3.5 9-7 10-3.5-1-7-5-7-10V6l7-4z"></path>
+              </svg>
+              <span>Admin &amp; Security</span>
+            </a>
+          </li>
+          {% endif %}
+          <li>
+            <a class="nav-link{% if active_nav == 'wiki' %} is-active{% endif %}" href="/wiki"{% if active_nav == 'wiki' %} aria-current="page"{% endif %}>
+              <svg class="icon icon--sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d="M4 5a2 2 0 0 1 2-2h14v18H6a2 2 0 0 1-2-2V5z"></path>
+                <line x1="8" y1="8" x2="16" y2="8"></line>
+                <line x1="8" y1="12" x2="16" y2="12"></line>
+              </svg>
+              <span>Operator Guide</span>
+            </a>
+          </li>
+        </ul>
+
+        {% if user is defined %}
+        <div class="operator-row">
+          <div class="operator-meta">
+            <span class="operator-avatar" aria-hidden="true">{{ user.username[:1] | upper }}</span>
+            <span class="operator-name">{{ user.username }}</span>
+          </div>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="signout-btn">Sign Out</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+    </aside>
+
+    <main id="main-content" class="app-workspace{% block workspace_class %}{% endblock %}">
+      {% block main %}{% endblock %}
+    </main>
+
+    {% block right_rail %}{% endblock %}
+  </div>
+</body>
+</html>

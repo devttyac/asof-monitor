@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% set active_nav = "admin" %}
+
+{% block title %}Admin &amp; Security &middot; {{ instance_settings.instance_name }}{% endblock %}
+{% block workspace_class %} app-workspace--admin{% endblock %}
+{% block scripts %}
+<script src="/static/js/admin.js" defer></script>
+{% endblock %}
+
+{% block main %}
+<div class="content-container content-container--admin">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Admin &amp; Security Console</h1>
+      <p class="page-sub">Manage credentials, two-factor protection, host keys, alert webhooks, and instance defaults.</p>
+    </div>
+    <div class="header-meta">
+      <span class="meta-chip">{{ instance_settings.display_timezone }}</span>
+      <span class="meta-chip {% if mfa_enabled %}meta-chip--healthy{% else %}meta-chip--amber{% endif %}">
+        <span class="led {% if mfa_enabled %}led--healthy{% else %}led--accent{% endif %}" aria-hidden="true"></span>
+        <span>{% if mfa_enabled %}2FA Enabled{% else %}2FA Disabled{% endif %}</span>
+      </span>
+    </div>
+  </header>
+
+  {% if notice %}
+  <div class="status-banner status-banner--healthy" role="status">
+    <span class="led led--healthy" aria-hidden="true"></span>
+    <span>{{ notice }}</span>
+  </div>
+  {% endif %}
+
+  {% if error %}
+  <div class="status-banner status-banner--alert" role="alert">
+    <span class="led led--alert" aria-hidden="true"></span>
+    <span>{{ error }}</span>
+  </div>
+  {% endif %}
+
+  <section class="panel admin-panel" aria-labelledby="account-security-heading">
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 id="account-security-heading" class="panel-title">Account Security &amp; Two-Factor Authentication</h2>
+      </div>
+      {% if mfa_enabled %}
+      <span class="badge badge--healthy">Enabled &middot; {{ unused_recovery_codes_count }} codes left</span>
+      {% elif has_pending_mfa %}
+      <span class="badge badge--amber">Setup Pending</span>
+      {% else %}
+      <span class="badge badge--paused">Not Enabled</span>
+      {% endif %}
+    </div>
+
+    <div class="admin-panel-body">
+      <div class="subpanel">
+        <h3 class="subpanel-title">Change Password</h3>
+        <form method="post" action="/admin/password" class="admin-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="form-grid form-grid--3">
+            <label class="field" for="pw-current">
+              <span class="field-label">Current Password</span>
+              <input id="pw-current" class="field-input" type="password" name="current_password" autocomplete="current-password" required>
+            </label>
+            <label class="field" for="pw-new">
+              <span class="field-label">New Password</span>
+              <input id="pw-new" class="field-input" type="password" name="new_password" autocomplete="new-password" minlength="12" required>
+            </label>
+            <label class="field" for="pw-confirm">
+              <span class="field-label">Confirm New Password</span>
+              <input id="pw-confirm" class="field-input" type="password" name="new_password_confirm" autocomplete="new-password" minlength="12" required>
+            </label>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn--secondary">Update Password</button>
+            <span class="field-hint">Updating your password signs out all other active sessions.</span>
+          </div>
+        </form>
+      </div>
+
+      <div class="subpanel">
+        <h3 class="subpanel-title">Two-Factor Authentication (TOTP)</h3>
+
+        {% if not mfa_enabled %}
+          {% if pending_mfa_secret or recovery_codes or has_pending_mfa %}
+          <form id="mfa-confirm-form" method="post" action="/admin/mfa/confirm" class="admin-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+            {% if manual_totp_secret %}
+            <div class="secret-card">
+              <div class="secret-row">
+                <div>
+                  <span class="field-label">Authenticator Setup Key (RFC 6238 &middot; 6-digit &middot; 30s)</span>
+                  <code id="totp-manual-secret" class="secret-value">{{ manual_totp_secret }}</code>
+                </div>
+                <button type="button" class="btn btn--secondary btn--compact" data-copy-text data-copy-source="totp-manual-secret">Copy</button>
+              </div>
+              {% if pending_otpauth_uri %}
+              <div class="secret-row">
+                <div class="secret-uri-wrap">
+                  <span class="field-label">Authenticator URI</span>
+                  <code id="totp-otpauth-uri" class="secret-value secret-value--wrap">{{ pending_otpauth_uri }}</code>
+                </div>
+                <button type="button" class="btn btn--secondary btn--compact" data-copy-text data-copy-source="totp-otpauth-uri">Copy</button>
+              </div>
+              {% endif %}
+            </div>
+            {% endif %}
+
+            {% if recovery_codes %}
+              {% set recovery_in_confirm_form = true %}
+              {% include "partials/recovery_codes_box.html" %}
+            {% else %}
+              <label class="checkbox-row" for="saved_confirmation">
+                <input
+                  id="saved_confirmation"
+                  class="checkbox-input"
+                  type="checkbox"
+                  name="saved_confirmation"
+                  value="true"
+                  required
+                  data-saved-confirmation
+                >
+                <span>I have saved my recovery codes</span>
+              </label>
+            {% endif %}
+
+            <div class="form-grid form-grid--2">
+              <label class="field" for="mfa-confirm-password">
+                <span class="field-label">Current Password</span>
+                <input id="mfa-confirm-password" class="field-input" type="password" name="current_password" autocomplete="current-password" required>
+              </label>
+              <label class="field" for="mfa-confirm-code">
+                <span class="field-label">6-Digit Verification Code</span>
+                <input id="mfa-confirm-code" class="field-input field-input--mono" type="text" name="totp_code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" placeholder="000000" required>
+              </label>
+            </div>
+
+            <div class="form-actions">
+              <button
+                type="submit"
+                class="btn btn--primary"
+                data-mfa-confirm-btn
+                {% if recovery_codes %}disabled{% endif %}
+              >Confirm &amp; Enable 2FA</button>
+              <span class="field-hint">Confirmation requires checking that your recovery codes are saved.</span>
+            </div>
+          </form>
+
+          <div class="subpanel-divider">
+            <form method="post" action="/admin/mfa/init" class="inline-reauth-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <label class="field-sr" for="mfa-restart-pw">Current password to restart setup</label>
+              <input id="mfa-restart-pw" class="field-input field-input--compact" type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
+              <button type="submit" class="btn btn--secondary btn--compact">Restart Setup</button>
+            </form>
+          </div>
+          {% else %}
+          <p class="panel-copy">Add a 6-digit authenticator code and 10 single-use recovery codes to protect administrator sign-in.</p>
+          <form method="post" action="/admin/mfa/init" class="admin-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="inline-reauth-form">
+              <label class="field-sr" for="mfa-init-pw">Current password</label>
+              <input id="mfa-init-pw" class="field-input field-input--compact" type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
+              <button type="submit" class="btn btn--primary">Start 2FA Setup</button>
+            </div>
+          </form>
+          {% endif %}
+        {% else %}
+          {% if recovery_codes %}
+            {% set recovery_in_confirm_form = false %}
+            {% include "partials/recovery_codes_box.html" %}
+          {% endif %}
+
+          <p class="panel-copy">
+            Two-factor authentication is active. Unused recovery codes remaining: <strong>{{ unused_recovery_codes_count }}</strong>.
+          </p>
+
+          <div class="admin-split-forms">
+            <form method="post" action="/admin/mfa/regenerate" class="inline-reauth-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <label class="field-sr" for="mfa-regen-pw">Current password to regenerate recovery codes</label>
+              <input id="mfa-regen-pw" class="field-input field-input--compact" type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
+              <button type="submit" class="btn btn--secondary">Regenerate Recovery Codes</button>
+            </form>
+
+            <form method="post" action="/admin/mfa/disable" class="inline-reauth-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <label class="field-sr" for="mfa-disable-pw">Current password to disable 2FA</label>
+              <input id="mfa-disable-pw" class="field-input field-input--compact" type="password" name="current_password" autocomplete="current-password" placeholder="Current password" required>
+              <button type="submit" class="btn btn--alert">Disable 2FA</button>
+            </form>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+
+  <section class="panel admin-panel" aria-labelledby="host-keys-heading">
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 id="host-keys-heading" class="panel-title">{{ labels.host_api_keys or 'Host API Keys' }}</h2>
+        <span class="count-chip">{{ host_api_keys | length }}</span>
+      </div>
+      <span class="field-hint">Rotate every {{ key_rotation_warn_days }} days</span>
+    </div>
+
+    <div class="admin-panel-body">
+      {% if new_api_key %}
+      <div class="secret-reveal" role="alert">
+        <div class="secret-row">
+          <div class="secret-uri-wrap">
+            <span class="secret-reveal-title">New Host API Key (shown once only)</span>
+            <code id="new-host-api-key" class="secret-value secret-value--wrap">{{ new_api_key }}</code>
+          </div>
+          <button type="button" class="btn btn--primary btn--compact" data-copy-text data-copy-source="new-host-api-key">Copy</button>
+        </div>
+        <p class="secret-reveal-copy">Store this key on the target host immediately. It cannot be retrieved after leaving this page.</p>
+      </div>
+      {% endif %}
+
+      <form method="post" action="/admin/keys" class="admin-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid form-grid--3">
+          <label class="field" for="key-label">
+            <span class="field-label">Key Label</span>
+            <input id="key-label" class="field-input" type="text" name="label" maxlength="80" placeholder="e.g. prod-cron-01" required>
+          </label>
+          <label class="field" for="key-scope">
+            <span class="field-label">Machine Scope</span>
+            <select id="key-scope" class="field-input" name="machine_scope">
+              <option value="">All machines</option>
+              {% for ms in machine_scopes %}
+              <option value="{{ ms.machine_slug }}">{{ ms.display_name }} ({{ ms.machine_slug }})</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field" for="key-current-pw">
+            <span class="field-label">Current Password</span>
+            <input id="key-current-pw" class="field-input" type="password" name="current_password" autocomplete="current-password" required>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary">Create Host API Key</button>
+        </div>
+      </form>
+
+      {% if host_api_keys %}
+      <ul class="record-list" aria-label="Issued Host API Keys">
+        {% for key in host_api_keys %}
+        <li class="record-item{% if key.revoked_at %} is-muted{% endif %}">
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">{{ key.label }}</span>
+              <code class="code-chip">asof_hk_{{ key.key_prefix }}_•••</code>
+              {% if key.revoked_at %}
+              <span class="badge badge--paused">Revoked</span>
+              {% elif key.is_rotation_due %}
+              <span class="badge badge--amber">&ge; {{ key_rotation_warn_days }}d &mdash; Rotate</span>
+              {% else %}
+              <span class="badge badge--healthy">Active</span>
+              {% endif %}
+            </div>
+            <p class="record-meta mono">
+              <span>Scope: {{ key.machine_scope or "All machines" }}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>Created {{ key.created_at }}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>Last used: {{ key.last_used_at or "Never" }}</span>
+            </p>
+          </div>
+
+          {% if not key.revoked_at %}
+          <form method="post" action="/admin/keys/{{ key.id }}/revoke" class="inline-reauth-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <label class="field-sr" for="revoke-pw-{{ key.id }}">Current password to revoke {{ key.label }}</label>
+            <input id="revoke-pw-{{ key.id }}" class="field-input field-input--compact" type="password" name="current_password" autocomplete="current-password" placeholder="Password" required>
+            <button type="submit" class="btn btn--alert btn--compact">Revoke</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty-copy">No Host API Keys issued yet.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel admin-panel" aria-labelledby="webhooks-heading">
+    <div class="panel-head">
+      <div class="panel-title-wrap">
+        <h2 id="webhooks-heading" class="panel-title">Alert Webhooks</h2>
+        <span class="count-chip">{{ alert_webhooks | length }}</span>
+      </div>
+      <span class="field-hint">
+        {% if allow_private_webhooks %}Private ranges allowed{% else %}Public destinations only{% endif %}
+      </span>
+    </div>
+
+    <div class="admin-panel-body">
+      <form method="post" action="/admin/webhooks" class="admin-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid form-grid--3">
+          <label class="field" for="wh-label">
+            <span class="field-label">Webhook Label</span>
+            <input id="wh-label" class="field-input" type="text" name="label" maxlength="80" placeholder="e.g. Ops alerts" required>
+          </label>
+          <label class="field" for="wh-url">
+            <span class="field-label">Destination URL</span>
+            <input id="wh-url" class="field-input field-input--mono" type="url" name="webhook_url" placeholder="https://hooks.example.com/alerts" required>
+          </label>
+          <label class="field" for="wh-secret">
+            <span class="field-label">Signing Secret (optional)</span>
+            <input id="wh-secret" class="field-input field-input--mono" type="password" name="signing_secret" autocomplete="off">
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary">Save Webhook</button>
+          <span class="field-hint">Stored URLs are encrypted at rest and masked in the interface.</span>
+        </div>
+      </form>
+
+      {% if alert_webhooks %}
+      <ul class="record-list" aria-label="Configured Alert Webhooks">
+        {% for wh in alert_webhooks %}
+        <li class="record-item">
+          <div class="record-main">
+            <div class="record-title-row">
+              <span class="record-title">{{ wh.label }}</span>
+              <code class="code-chip">{{ wh.url_masked }}</code>
+              {% if wh.last_test_status is not none %}
+                {% if 200 <= wh.last_test_status < 300 %}
+                <span class="badge badge--healthy">Test HTTP {{ wh.last_test_status }}</span>
+                {% else %}
+                <span class="badge badge--alert">Test Failed ({{ wh.last_test_status }})</span>
+                {% endif %}
+              {% endif %}
+            </div>
+            <p class="record-meta mono">
+              <span>Last test: {{ wh.last_test_at or "Never" }}</span>
+              <span aria-hidden="true">&middot;</span>
+              <span>Added {{ wh.created_at }}</span>
+            </p>
+          </div>
+          <div class="record-actions">
+            <form method="post" action="/admin/webhooks/{{ wh.id }}/test" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn--secondary btn--compact">Send Test</button>
+            </form>
+            <form method="post" action="/admin/webhooks/{{ wh.id }}/delete" class="inline-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <button type="submit" class="btn btn--alert btn--compact">Delete</button>
+            </form>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="empty-copy">No alert webhooks configured yet.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="panel admin-panel" aria-labelledby="settings-heading">
+    <div class="panel-head">
+      <h2 id="settings-heading" class="panel-title">Instance Settings</h2>
+    </div>
+
+    <div class="admin-panel-body">
+      <form method="post" action="/admin/settings" class="admin-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid form-grid--2">
+          <label class="field" for="set-name">
+            <span class="field-label">Instance Name</span>
+            <input id="set-name" class="field-input" type="text" name="instance_name" maxlength="80" value="{{ instance_settings.instance_name }}" required>
+          </label>
+          <label class="field" for="set-tz">
+            <span class="field-label">Display Timezone</span>
+            <select id="set-tz" class="field-input" name="display_timezone">
+              {% for tz in common_timezones %}
+              <option value="{{ tz }}"{% if instance_settings.display_timezone == tz %} selected{% endif %}>{{ tz }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          <label class="field" for="set-buffer">
+            <span class="field-label">Default {{ labels.first_run_buffer_hrs }}</span>
+            <input id="set-buffer" class="field-input field-input--mono" type="number" name="default_first_run_buffer_hrs" min="0" value="{{ instance_settings.default_first_run_buffer_hrs }}" required>
+          </label>
+          <label class="field" for="set-mute">
+            <span class="field-label">Default Mute Duration (hrs)</span>
+            <input id="set-mute" class="field-input field-input--mono" type="number" name="default_mute_hours" min="1" value="{{ instance_settings.default_mute_hours }}" required>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn--primary">Save Settings</button>
+        </div>
+      </form>
+    </div>
+  </section>
+</div>
+{% endblock %}
