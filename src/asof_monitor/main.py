@@ -34,7 +34,7 @@ APP_NAME = "ASOF Monitor"
 
 # Single shared pre-paint theme initializer; templates must emit verbatim inside
 # <script>{{ prepaint_theme_script | safe }}</script> with zero extra whitespace
-# so the CSP SHA-256 hash matches byte-for-byte (G3-D4-I-01).
+# so the CSP SHA-256 hash matches byte-for-byte.
 PREPAINT_THEME_SCRIPT = (
     '(function(){var t=null;try{var s=localStorage.getItem("asof-theme");'
     'if(s==="light"||s==="dark"){t=s;}}catch(e){}'

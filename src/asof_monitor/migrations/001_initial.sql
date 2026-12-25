@@ -5,7 +5,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
     applied_at TEXT NOT NULL
 );
 
--- RBAC-ready role & user tables (D-1: single Admin via /setup in v1.0)
+-- RBAC-ready role & user tables (single Admin via /setup in v1.0)
 CREATE TABLE IF NOT EXISTS roles (
     id TEXT PRIMARY KEY,              -- 'admin', 'operator' (reserved for post-v1.0)
     description TEXT NOT NULL
@@ -21,14 +21,14 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash TEXT NOT NULL,      -- Argon2id PHC string (argon2-cffi)
     role_id TEXT NOT NULL REFERENCES roles(id),
     mfa_enabled INTEGER NOT NULL DEFAULT 0 CHECK (mfa_enabled IN (0, 1)),
-    totp_secret_enc TEXT,             -- AEAD encrypted RFC 6238 base32 seed (D6-I-01)
-    last_used_totp_step INTEGER,      -- Replay prevention counter (D3-I-02)
+    totp_secret_enc TEXT,             -- AEAD encrypted RFC 6238 base32 seed
+    last_used_totp_step INTEGER,      -- Replay prevention counter
     is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
--- Server-stored revocable sessions (D3-I-01)
+-- Server-stored revocable sessions
 CREATE TABLE IF NOT EXISTS sessions (
     id TEXT PRIMARY KEY,              -- SHA-256 hex digest of raw 256-bit cookie token
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS host_api_keys (
     label TEXT NOT NULL,
     key_prefix TEXT NOT NULL UNIQUE,  -- 12-char lookup prefix (asof_hk_<prefix>_...)
     key_hash TEXT NOT NULL,           -- HMAC-SHA256(ASOF_SECRET_KEY, raw_key)
-    machine_scope TEXT,               -- NULL = instance-wide; or exact machine_slug (D3-I-03)
+    machine_scope TEXT,               -- NULL = instance-wide; or exact machine_slug
     created_by INTEGER NOT NULL REFERENCES users(id),
     created_at TEXT NOT NULL,
     last_used_at TEXT,
@@ -108,9 +108,9 @@ CREATE TABLE IF NOT EXISTS discovered_candidates (
 CREATE TABLE IF NOT EXISTS alert_webhooks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     label TEXT NOT NULL,
-    url_enc TEXT NOT NULL,            -- AEAD encrypted webhook URL (D6-I-01)
+    url_enc TEXT NOT NULL,            -- AEAD encrypted webhook URL
     url_masked TEXT NOT NULL,         -- Safe display string e.g. https://hooks.example.com/***
-    signing_secret_enc TEXT,          -- Optional AEAD encrypted HMAC secret (A-3)
+    signing_secret_enc TEXT,          -- Optional AEAD encrypted HMAC secret
     is_enabled INTEGER NOT NULL DEFAULT 1 CHECK (is_enabled IN (0, 1)),
     last_test_status INTEGER,
     last_test_at TEXT,
@@ -118,7 +118,7 @@ CREATE TABLE IF NOT EXISTS alert_webhooks (
 );
 
 CREATE TABLE IF NOT EXISTS instance_settings (
-    id INTEGER PRIMARY KEY CHECK (id = 1), -- Singleton row guard (D8-I-01)
+    id INTEGER PRIMARY KEY CHECK (id = 1), -- Singleton row guard
     instance_name TEXT NOT NULL DEFAULT 'ASOF Monitor',
     display_timezone TEXT NOT NULL DEFAULT 'UTC',
     default_first_run_buffer_hrs INTEGER NOT NULL DEFAULT 24 CHECK (default_first_run_buffer_hrs >= 0),
@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     actor_user_id INTEGER REFERENCES users(id),
     event_type TEXT NOT NULL,
     target_ref TEXT,
-    client_ip TEXT,                   -- Pruned per ASOF_AUDIT_RETENTION_DAYS (D6-I-01)
+    client_ip TEXT,                   -- Pruned per ASOF_AUDIT_RETENTION_DAYS
     created_at TEXT NOT NULL
 );
 

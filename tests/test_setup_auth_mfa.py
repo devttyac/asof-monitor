@@ -95,25 +95,15 @@ _FORBIDDEN_PINK_ROSE_PATTERNS = (
 )
 
 _INTERNAL_TERM_PATTERNS = (
-    r"\bagentos\b",
-    r"\bcontabo\b",
-    r"\bmac\s+mini\b",
-    r"\bmacbook\b",
-    r"\bubs\b",
-    r"\bvault-keyproxy\b",
-    r"\bergo-proxy\b",
-    r"\basof_observatory\b",
-    r"\basof_spooler\b",
-    r"\basof_relay\b",
-    r"\basof-whois\b",
-    r"\bdevttyac\b",
-    r"\basof\s+v1\.1\b",
-    r"\binternal\s+asof\b",
+    r"/(?:users|home)/[a-z0-9._-]+(?:/|\b)",
+    r"begin (?:(?:rsa|ec|dsa|openssh|encrypted) )?private key",
+    r"begin pgp private key block",
+    r"\b(?:gh[pousr]_[a-z0-9_]+|github_pat_[a-z0-9_]+)",
+    r"\bxox[baprs]-[a-z0-9-]+",
+    r"hooks\.slack\.com/services/",
     r"\bdesign\.md\b",
-    r"\bsl-1\b",
     r"\breq-\d+\b",
     r"\bcr-\d+\b",
-    r"\bg[23]-d4-i-\d+\b",
 )
 
 
@@ -328,7 +318,7 @@ class TestLabels:
 
 
 # ---------------------------------------------------------------------------
-# 2. security.py Primitives (TC-2..TC-4, CR-001)
+# 2. security.py Primitives
 # ---------------------------------------------------------------------------
 
 
@@ -454,7 +444,7 @@ class TestTotpVerification:
         assert security.verify_totp_code(secret, spaced, None, for_time=_FIXED_TIME) == base_step
 
     @pytest.mark.parametrize("bad_return", [None, True, False])
-    def test_primary_path_none_and_bool_return_guards_cr001(
+    def test_primary_path_none_and_bool_return_guards(
         self, monkeypatch: pytest.MonkeyPatch, bad_return: None | bool
     ) -> None:
         secret = security.generate_totp_secret()
@@ -657,7 +647,7 @@ class TestProxyIpAndSecureCookie:
 
 
 # ---------------------------------------------------------------------------
-# 3. Static CSS / JS / Template / Font Invariants (G2-D4-I-01, G3-D4-I-01, REQ-11..13)
+# 3. Static CSS / JS / Template / Font Invariants
 # ---------------------------------------------------------------------------
 
 
@@ -974,11 +964,11 @@ import html  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# TC-1: RBAC DDL, db.py WAL, Path/Symlink Guards, Retention & Atomic /setup
+# RBAC DDL, db.py WAL, Path/Symlink Guards, Retention & Atomic /setup
 # ---------------------------------------------------------------------------
 
 
-class TestTC1DatabaseAndSetup:
+class TestDatabaseAndSetup:
     async def test_init_db_schema_seeds_indexes_pragmas_and_modes(self, tmp_path: Path) -> None:
         db_dir = tmp_path / "secure_store"
         db_dir.mkdir(mode=0o755)
@@ -1413,11 +1403,11 @@ class TestTC1DatabaseAndSetup:
 
 
 # ---------------------------------------------------------------------------
-# TC-2: Route-Guard Matrix, Session Rotation, Logout CSRF & Argon2id Rehash
+# Route-Guard Matrix, Session Rotation, Logout CSRF & Argon2id Rehash
 # ---------------------------------------------------------------------------
 
 
-class TestTC2RouteGuardMatrixAndSessionSecurity:
+class TestRouteGuardMatrixAndSessionSecurity:
     def test_route_guard_matrix_all_states(self, tmp_path: Path) -> None:
         # 1. Unprovisioned state
         fresh_app = main.create_app(_l3_settings(tmp_path / "matrix_fresh" / "asof.db"))
@@ -1623,11 +1613,11 @@ class TestTC2RouteGuardMatrixAndSessionSecurity:
 
 
 # ---------------------------------------------------------------------------
-# TC-3: /login Rate Limit, CSRF & Generic Errors
+# /login Rate Limit, CSRF & Generic Errors
 # ---------------------------------------------------------------------------
 
 
-class TestTC3LoginRateLimitCsrfAndGenericErrors:
+class TestLoginRateLimitCsrfAndGenericErrors:
     def test_missing_user_dummy_verify_and_identical_generic_401(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1726,11 +1716,11 @@ class TestTC3LoginRateLimitCsrfAndGenericErrors:
 
 
 # ---------------------------------------------------------------------------
-# TC-4: Step 2 TOTP Replay Lock, Recovery Single-Use, CR-002 & CSP/CSS
+# Step 2 TOTP Replay Lock, Recovery Single-Use & CSP/CSS
 # ---------------------------------------------------------------------------
 
 
-class TestTC4MfaReplayRecoveryCr002AndCsp:
+class TestMfaReplayRecoveryAndCsp:
     def test_mfa_5_failures_revokes_session_and_cleans_bucket(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1987,11 +1977,11 @@ class TestTC4MfaReplayRecoveryCr002AndCsp:
             "UPDATE users SET mfa_enabled = 0 WHERE id = ?",
         ],
     )
-    def test_cr002_recovery_concurrent_deactivation_and_mfa_disable(
+    def test_recovery_concurrent_deactivation_and_mfa_disable(
         self, tmp_path: Path, mutation_sql: str
     ) -> None:
-        db_path = tmp_path / "cr002" / "asof.db"
-        pw = "cr002-strong-password!"
+        db_path = tmp_path / "recovery_race" / "asof.db"
+        pw = "recovery-race-strong-password!"
         totp_secret = security.generate_totp_secret()
         codes = security.generate_recovery_codes()
 
@@ -1999,13 +1989,13 @@ class TestTC4MfaReplayRecoveryCr002AndCsp:
         with TestClient(app) as client:
             user_id = _l3_seed_user(
                 db_path,
-                username="cr002_user",
+                username="recovery_user",
                 password=pw,
                 mfa_enabled=1,
                 totp_secret=totp_secret,
                 recovery_codes=codes,
             )
-            assert _l3_login(client, "cr002_user", pw).status_code == 303
+            assert _l3_login(client, "recovery_user", pw).status_code == 303
             pending_id = security.hash_session_token(client.cookies.get(security.SESSION_COOKIE_NAME))
             csrf = _l3_csrf(client.get("/login/recovery").text)
 
@@ -2079,7 +2069,7 @@ class TestTC4MfaReplayRecoveryCr002AndCsp:
             assert csp_match is not None, f"Missing CSP script-src sha256 on {route_path}: {csp}"
             expected_csp_hash = csp_match.group(1)
 
-            # Exact inline <script> body SHA-256 must match CSP header (G3-D4-I-01)
+            # Exact inline <script> body SHA-256 must match CSP header
             scripts = re.findall(
                 r"<script(?P<attrs>[^>]*)>(?P<body>.*?)</script>",
                 resp.text,
@@ -2094,7 +2084,7 @@ class TestTC4MfaReplayRecoveryCr002AndCsp:
             ).decode("ascii")
             assert actual_hash == expected_csp_hash, f"CSP hash mismatch on {route_path}"
 
-            # Zero inline style= or on*= attributes (G2-D4-I-01)
+            # Zero inline style= or on*= attributes
             assert re.search(r"\bstyle\s*=", resp.text, flags=re.IGNORECASE) is None, route_path
             assert re.search(r"\bon[a-z]+\s*=", resp.text, flags=re.IGNORECASE) is None, route_path
 

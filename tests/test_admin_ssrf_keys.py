@@ -1,4 +1,4 @@
-"""Tests for ASOF Monitor admin security, SSRF protection, host keys, and SL-2 UI hygiene."""
+"""Tests for ASOF Monitor admin security, SSRF protection, host keys, and UI hygiene."""
 
 from __future__ import annotations
 
@@ -73,27 +73,15 @@ _FORBIDDEN_PINK_ROSE_PATTERNS = (
 )
 
 _INTERNAL_TERM_PATTERNS = (
-    r"\bagentos\b",
-    r"\bcontabo\b",
-    r"\bmac\s+mini\b",
-    r"\bmacbook\b",
-    r"\bubs\b",
-    r"\bvault-keyproxy\b",
-    r"\bergo-proxy\b",
-    r"\basof_observatory\b",
-    r"\basof_spooler\b",
-    r"\basof_relay\b",
-    r"\basof-whois\b",
-    r"\bdevttyac\b",
-    r"\basof\s+v1\.1\b",
-    r"\binternal\s+asof\b",
+    r"/(?:users|home)/[a-z0-9._-]+(?:/|\b)",
+    r"begin (?:(?:rsa|ec|dsa|openssh|encrypted) )?private key",
+    r"begin pgp private key block",
+    r"\b(?:gh[pousr]_[a-z0-9_]+|github_pat_[a-z0-9_]+)",
+    r"\bxox[baprs]-[a-z0-9-]+",
+    r"hooks\.slack\.com/services/",
     r"\bdesign\.md\b",
-    r"\bsl-1\b",
-    r"\bsl-2\b",
     r"\breq-\d+\b",
     r"\bcr-\d+\b",
-    r"\bg[23]-d[34]-i-\d+\b",
-    r"\bdcv-[a-z0-9-]+\b",
 )
 
 _ADMIN_ONLY_SEPARATION_PATTERNS = (
@@ -208,7 +196,7 @@ def _format_literal_host(ip: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# 1. ssrf.py Unit & Component Tests (TC-8, G2-D4-I-01)
+# 1. ssrf.py Unit & Component Tests
 # ---------------------------------------------------------------------------
 
 
@@ -620,11 +608,11 @@ class TestSsrfDnsPinningAndDelivery:
 
 
 # ---------------------------------------------------------------------------
-# 2. Static SL-2 UI / JS / CSS Hygiene & Separation (G2-D4-I-01, REQ-7, REQ-11, DCV-P2B1-01)
+# 2. Static UI / JS / CSS Hygiene & Admin-Only Separation
 # ---------------------------------------------------------------------------
 
 
-class TestStaticSl2HygieneAndSeparation:
+class TestStaticUiHygieneAndSeparation:
     def test_strip_js_comments_preserves_string_literals_and_strips_comments(self) -> None:
         sample = (
             'const a = "https://cdn.example/x // keep"; // drop line\n'
@@ -642,7 +630,7 @@ class TestStaticSl2HygieneAndSeparation:
         assert "drop block" not in stripped
         assert "mid" not in stripped
 
-    def test_all_sl2_templates_css_js_hygiene_invariants(self) -> None:
+    def test_all_templates_css_js_hygiene_invariants(self) -> None:
         assets: dict[str, tuple[str, str]] = {}
         for rel_name in _SL2_TEMPLATES:
             raw = (_TEMPLATES_DIR / rel_name).read_text(encoding="utf-8")
@@ -994,22 +982,22 @@ def _l3_patch_dns(
 
 
 # ---------------------------------------------------------------------------
-# TC-5: MFA & Recovery Codes Lifecycle (SQLite WAL + ASGI)
+# MFA & Recovery Codes Lifecycle (SQLite WAL + ASGI)
 # ---------------------------------------------------------------------------
 
 
-class TestTC5MfaAndRecoveryLifecycle:
-    def test_mfa_init_confirm_checkbox_gate_and_cr01_guard(
+class TestMfaAndRecoveryLifecycle:
+    def test_mfa_init_confirm_checkbox_gate_and_already_enabled_guard(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_path = tmp_path / "tc5_lifecycle" / "asof.db"
-        pw = "tc5-admin-strong-password!"
+        db_path = tmp_path / "mfa_lifecycle" / "asof.db"
+        pw = "mfa-admin-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            user_id = _l3_seed_user(db_path, username="tc5_admin", password=pw)
-            r_login = _l3_login(client, "tc5_admin", pw)
+            user_id = _l3_seed_user(db_path, username="mfa_admin", password=pw)
+            r_login = _l3_login(client, "mfa_admin", pw)
             assert r_login.status_code == 303
             assert r_login.headers["location"] == "/"
 
@@ -1125,7 +1113,7 @@ class TestTC5MfaAndRecoveryLifecycle:
                 is not None
             )
 
-            # CR-01: POST /admin/mfa/init when mfa_enabled == 1 returns 400 and preserves state
+            # POST /admin/mfa/init when mfa_enabled == 1 returns 400 and preserves state
             r_reinit = client.post(
                 "/admin/mfa/init",
                 data={"csrf_token": csrf, "current_password": pw},
@@ -1143,13 +1131,13 @@ class TestTC5MfaAndRecoveryLifecycle:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_path = tmp_path / "tc5_recovery" / "asof.db"
-        pw = "tc5-recovery-strong-password!"
+        db_path = tmp_path / "mfa_recovery" / "asof.db"
+        pw = "mfa-recovery-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            user_id = _l3_seed_user(db_path, username="tc5_rec", password=pw)
-            assert _l3_login(client, "tc5_rec", pw).status_code == 303
+            user_id = _l3_seed_user(db_path, username="mfa_rec", password=pw)
+            assert _l3_login(client, "mfa_rec", pw).status_code == 303
             csrf = _l3_csrf(client.get("/admin").text)
 
             r_init = client.post(
@@ -1175,7 +1163,7 @@ class TestTC5MfaAndRecoveryLifecycle:
 
             # Single-use recovery login consumes old_codes[0] atomically
             client.cookies.clear()
-            r_s1 = _l3_login(client, "tc5_rec", pw)
+            r_s1 = _l3_login(client, "mfa_rec", pw)
             assert r_s1.status_code == 303
             assert r_s1.headers["location"] == "/login/mfa"
             rec_csrf = _l3_csrf(client.get("/login/recovery").text)
@@ -1191,7 +1179,7 @@ class TestTC5MfaAndRecoveryLifecycle:
 
             # Reusing old_codes[0] fails with 401
             client.cookies.clear()
-            assert _l3_login(client, "tc5_rec", pw).status_code == 303
+            assert _l3_login(client, "mfa_rec", pw).status_code == 303
             rec_csrf2 = _l3_csrf(client.get("/login/recovery").text)
             r_rec_reuse = client.post(
                 "/login/recovery",
@@ -1225,7 +1213,7 @@ class TestTC5MfaAndRecoveryLifecycle:
 
             # Prior unused code old_codes[2] is now invalid (401); new_codes[0] succeeds
             client.cookies.clear()
-            assert _l3_login(client, "tc5_rec", pw).status_code == 303
+            assert _l3_login(client, "mfa_rec", pw).status_code == 303
             rec_csrf3 = _l3_csrf(client.get("/login/recovery").text)
             assert (
                 client.post(
@@ -1275,27 +1263,27 @@ class TestTC5MfaAndRecoveryLifecycle:
 
             # Next login goes directly to / without MFA prompt
             client.cookies.clear()
-            r_post_disable = _l3_login(client, "tc5_rec", pw)
+            r_post_disable = _l3_login(client, "mfa_rec", pw)
             assert r_post_disable.status_code == 303
             assert r_post_disable.headers["location"] == "/"
 
 
 # ---------------------------------------------------------------------------
-# TC-6: / Strict Separation & Triage DB Mutations (SQLite WAL + ASGI)
+# Dashboard Strict Separation & Triage DB Mutations (SQLite WAL + ASGI)
 # ---------------------------------------------------------------------------
 
 
-class TestTC6DashboardSeparationAndMutations:
+class TestDashboardSeparationAndMutations:
     def test_dashboard_three_zone_shell_separation_and_empty_inbox(
         self, tmp_path: Path
     ) -> None:
-        db_path = tmp_path / "tc6_sep" / "asof.db"
-        pw = "tc6-admin-strong-password!"
+        db_path = tmp_path / "dash_sep" / "asof.db"
+        pw = "dash-admin-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            _l3_seed_user(db_path, username="tc6_admin", password=pw)
-            assert _l3_login(client, "tc6_admin", pw).status_code == 303
+            _l3_seed_user(db_path, username="dash_admin", password=pw)
+            assert _l3_login(client, "dash_admin", pw).status_code == 303
 
             resp = client.get("/")
             assert resp.status_code == 200
@@ -1310,7 +1298,7 @@ class TestTC6DashboardSeparationAndMutations:
             # Empty discovery inbox message
             assert "No new unmonitored jobs reported." in resp.text
 
-            # REQ-7: zero MFA/recovery/Host API Key controls or DOM selectors on /
+            # Zero MFA/recovery/Host API Key controls or DOM selectors on /
             for pattern in _ADMIN_ONLY_SEPARATION_PATTERNS:
                 assert re.search(pattern, resp.text, re.IGNORECASE) is None, (
                     f"Admin-only pattern {pattern!r} leaked onto authenticated /"
@@ -1329,15 +1317,15 @@ class TestTC6DashboardSeparationAndMutations:
     def test_adopt_mark_seen_mute_bounds_and_test_alert(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        db_path = tmp_path / "tc6_mutations" / "asof.db"
-        pw = "tc6-mut-strong-password!"
+        db_path = tmp_path / "dash_mutations" / "asof.db"
+        pw = "dash-mut-strong-password!"
         app = main.create_app(_l3_settings(db_path))
         now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         webhook_url = "https://hooks.example.com/alerts/secret-path?tok=abc"
-        signing_secret = "whsec_tc6_signing_secret"
+        signing_secret = "whsec_dash_signing_secret"
 
         with TestClient(app) as client:
-            user_id = _l3_seed_user(db_path, username="tc6_ops", password=pw)
+            user_id = _l3_seed_user(db_path, username="dash_ops", password=pw)
             machine_id = _l3_execute(
                 db_path,
                 """
@@ -1367,10 +1355,10 @@ class TestTC6DashboardSeparationAndMutations:
                 (machine_id, now_iso, now_iso),
             )
 
-            assert _l3_login(client, "tc6_ops", pw).status_code == 303
+            assert _l3_login(client, "dash_ops", pw).status_code == 303
             csrf = _l3_csrf(client.get("/").text)
 
-            # CR-02: invalid buffer hours rejected cleanly (422)
+            # Invalid buffer hours rejected cleanly (422)
             for bad_buf in ("-1", "8761", "notanint"):
                 r_bad = client.post(
                     "/jobs/adopt",
@@ -1383,7 +1371,7 @@ class TestTC6DashboardSeparationAndMutations:
                 )
                 assert r_bad.status_code == 422, f"Expected 422 for buffer={bad_buf}"
 
-            # CR-02: non-waiting_review candidate rejected cleanly (404)
+            # Non-waiting_review candidate rejected cleanly (404)
             r_dismissed = client.post(
                 "/jobs/adopt",
                 data={
@@ -1461,7 +1449,7 @@ class TestTC6DashboardSeparationAndMutations:
             assert run_row["seen_at"] is not None
             assert int(run_row["seen_by"]) == user_id
 
-            # CR-03: POST /alerts/mute enforces 1..168 hours bound
+            # POST /alerts/mute enforces 1..168 hours bound
             for bad_hrs in ("0", "-5", "169", "abc"):
                 r_bad_mute = client.post(
                     "/alerts/mute",
@@ -1544,14 +1532,14 @@ class TestTC6DashboardSeparationAndMutations:
 
 
 # ---------------------------------------------------------------------------
-# TC-7: /admin RBAC, Re-auth Rate Limit, Keys, AEAD Webhooks, Settings, /wiki
+# /admin RBAC, Re-auth Rate Limit, Keys, AEAD Webhooks, Settings, /wiki
 # ---------------------------------------------------------------------------
 
 
-class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
+class TestAdminRbacKeysWebhooksSettingsAndWiki:
     def test_operator_role_denied_403_on_admin_get_and_post(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "tc7_rbac" / "asof.db"
-        pw = "tc7-operator-strong-password!"
+        db_path = tmp_path / "admin_rbac" / "asof.db"
+        pw = "admin-operator-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
@@ -1583,12 +1571,12 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
                 )
                 assert r_post.status_code == 403, f"Expected 403 on {path} for operator"
 
-    def test_g2_d3_i01_admin_reauth_rate_limits_at_11th_failure(
+    def test_admin_reauth_rate_limits_at_11th_failure(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_path = tmp_path / "tc7_reauth" / "asof.db"
-        pw = "tc7-reauth-strong-password!"
+        db_path = tmp_path / "admin_reauth" / "asof.db"
+        pw = "admin-reauth-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
@@ -1620,11 +1608,11 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
             )
             assert bucket is not None and int(bucket["attempt_count"]) == 10
 
-    def test_cr03_admin_settings_validation_bounds_and_timezone(
+    def test_admin_settings_validation_bounds_and_timezone(
         self, tmp_path: Path
     ) -> None:
-        db_path = tmp_path / "tc7_settings" / "asof.db"
-        pw = "tc7-settings-strong-password!"
+        db_path = tmp_path / "admin_settings" / "asof.db"
+        pw = "admin-settings-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
@@ -1678,11 +1666,11 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
     def test_host_api_keys_once_aead_webhooks_wiki_and_no_store_headers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        db_path = tmp_path / "tc7_keys_wh" / "asof.db"
-        pw = "tc7-keys-strong-password!"
+        db_path = tmp_path / "admin_keys_wh" / "asof.db"
+        pw = "admin-keys-strong-password!"
         app = main.create_app(_l3_settings(db_path))
         secret_url = "https://hooks.example.com/services/T99/SUPER_SECRET_HOOK?token=XYZ987"
-        signing_secret = "whsec_tc7_super_secret_value"
+        signing_secret = "whsec_admin_super_secret_value"
 
         async def fake_gai(
             self: Any, host: str, port: int, *args: Any, **kwargs: Any
@@ -1813,7 +1801,7 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
             assert dark_vars["--asof-status-alert"].upper() == "#60A5FA"
             assert light_vars["--asof-status-alert"].upper() == "#1D4ED8"
 
-            # 4. Cache-Control: no-store on /, /admin, /wiki, /logout (CF-P1B2-04)
+            # 4. Cache-Control: no-store on /, /admin, /wiki, /logout
             assert client.get("/").headers["cache-control"] == "no-store"
             r_logout = client.post("/logout", data={"csrf_token": csrf}, follow_redirects=False)
             assert r_logout.status_code == 303
@@ -1827,15 +1815,15 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
             "UPDATE users SET mfa_enabled = 0 WHERE id = ?",
         ],
     )
-    def test_cf_p1b2_04_post_login_mfa_concurrent_deactivation_and_disable(
+    def test_post_login_mfa_concurrent_deactivation_and_disable(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         mutation_sql: str,
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_path = tmp_path / "tc7_mfa_race" / "asof.db"
-        pw = "tc7-mfa-race-strong-password!"
+        db_path = tmp_path / "admin_mfa_race" / "asof.db"
+        pw = "admin-mfa-race-strong-password!"
         totp_secret = security.generate_totp_secret()
         totp_code = _l3_totp_at(totp_secret, _L3_FIXED_TIME)
         app = main.create_app(_l3_settings(db_path))
@@ -1885,11 +1873,11 @@ class TestTC7AdminRbacKeysWebhooksSettingsAndWiki:
 
 
 # ---------------------------------------------------------------------------
-# TC-8 & G2-D4-I-01: End-to-End SSRF Webhook Rejection & IPv6 Pinning
+# End-to-End SSRF Webhook Rejection & IPv6 Pinning
 # ---------------------------------------------------------------------------
 
 
-class TestTC8EndToEndSsrfAndIpv6Pinning:
+class TestEndToEndSsrfAndIpv6Pinning:
     @pytest.mark.parametrize(
         "blocked_ip",
         [
@@ -1906,8 +1894,8 @@ class TestTC8EndToEndSsrfAndIpv6Pinning:
         monkeypatch: pytest.MonkeyPatch,
         blocked_ip: str,
     ) -> None:
-        db_path = tmp_path / "tc8_block" / "asof.db"
-        pw = "tc8-ssrf-strong-password!"
+        db_path = tmp_path / "ssrf_block" / "asof.db"
+        pw = "ssrf-check-strong-password!"
         app = main.create_app(_l3_settings(db_path, allow_private_webhooks=True))
 
         async def fake_gai(
@@ -1950,10 +1938,10 @@ class TestTC8EndToEndSsrfAndIpv6Pinning:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        pw = "tc8-toggle-strong-password!"
+        pw = "ssrf-toggle-strong-password!"
 
         # Part A: 10.0.0.5 blocked when ASOF_ALLOW_PRIVATE_WEBHOOKS=false
-        db_false = tmp_path / "tc8_priv_false" / "asof.db"
+        db_false = tmp_path / "ssrf_priv_false" / "asof.db"
         app_false = main.create_app(_l3_settings(db_false, allow_private_webhooks=False))
         with TestClient(app_false) as client_false:
             _l3_seed_user(db_false, username="p_admin", password=pw)
@@ -1972,10 +1960,10 @@ class TestTC8EndToEndSsrfAndIpv6Pinning:
             assert _l3_query_all(db_false, "SELECT id FROM alert_webhooks") == []
 
         # Part B: 10.0.0.5 allowed when ASOF_ALLOW_PRIVATE_WEBHOOKS=true + IPv6 pinning e2e
-        db_true = tmp_path / "tc8_priv_true" / "asof.db"
+        db_true = tmp_path / "ssrf_priv_true" / "asof.db"
         app_true = main.create_app(_l3_settings(db_true, allow_private_webhooks=True))
         ipv6_url = f"https://[{_PUBLIC_IPV6}]:8443/hook"
-        ipv6_secret = "whsec_tc8_ipv6_hmac_secret"
+        ipv6_secret = "whsec_ssrf_ipv6_hmac_secret"
 
         with TestClient(app_true) as client_true:
             _l3_seed_user(db_true, username="p_admin", password=pw)
@@ -2125,12 +2113,12 @@ class TestTC8EndToEndSsrfAndIpv6Pinning:
 
 
 # ---------------------------------------------------------------------------
-# Phase 2 SL-2 Regression Guards (CF-P2B1-01 / CF-P2B1-03)
+# Admin Webhook Placeholder & MFA Confirm Regression Guards
 # ---------------------------------------------------------------------------
 
 
-class TestP2B1RegressionGuards:
-    def test_cf_p2b1_01_admin_webhook_url_placeholder_https(
+class TestAdminWebhookAndMfaRegressionGuards:
+    def test_admin_webhook_url_placeholder_https(
         self, tmp_path: Path
     ) -> None:
         from html.parser import HTMLParser
@@ -2149,13 +2137,13 @@ class TestP2B1RegressionGuards:
                 if attr_map.get("id") == "wh-url":
                     self.matches.append(attr_map)
 
-        db_path = tmp_path / "cf_p2b1_01" / "asof.db"
-        pw = "p2b1-01-strong-password!"
+        db_path = tmp_path / "webhook_placeholder" / "asof.db"
+        pw = "webhook-placeholder-strong-pw!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            _l3_seed_user(db_path, username="p2b1_admin", password=pw)
-            assert _l3_login(client, "p2b1_admin", pw).status_code == 303
+            _l3_seed_user(db_path, username="wh_admin", password=pw)
+            assert _l3_login(client, "wh_admin", pw).status_code == 303
 
             resp = client.get("/admin")
             assert resp.status_code == 200
@@ -2170,17 +2158,17 @@ class TestP2B1RegressionGuards:
             assert placeholder == "https://hooks.example.com/alerts"
             assert placeholder.startswith("https://")
 
-    def test_cf_p2b1_03_mfa_confirm_guards_already_enabled_and_inactive(
+    def test_mfa_confirm_guards_already_enabled_and_inactive(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        pw = "p2b1-03-strong-password!"
+        pw = "mfa-confirm-guard-strong-pw!"
         now_dt = datetime.fromtimestamp(_L3_FIXED_TIME, tz=timezone.utc)
         now_iso = now_dt.isoformat().replace("+00:00", "Z")
         exp_iso = (now_dt + timedelta(hours=24)).isoformat().replace("+00:00", "Z")
 
         # Part A: mfa_enabled == 1 returns 400 without revoking other sessions or duplicating audit_logs
-        db_enabled = tmp_path / "cf_p2b1_03_enabled" / "asof.db"
+        db_enabled = tmp_path / "mfa_confirm_enabled" / "asof.db"
         totp_secret = security.generate_totp_secret()
         app_enabled = main.create_app(_l3_settings(db_enabled))
 
@@ -2247,7 +2235,7 @@ class TestP2B1RegressionGuards:
 
         # Part B: is_active == 0 inside write_tx returns 403 without revoking or logging
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_inactive = tmp_path / "cf_p2b1_03_inactive" / "asof.db"
+        db_inactive = tmp_path / "mfa_confirm_inactive" / "asof.db"
         totp_secret_2 = security.generate_totp_secret()
         app_inactive = main.create_app(_l3_settings(db_inactive))
 
