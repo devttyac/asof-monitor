@@ -531,7 +531,7 @@ class TestContentLengthHeader:
 
 
 class TestReadBoundedJson:
-    """Async unit tests for _read_bounded_json including CR-SL3-01 RecursionError handling."""
+    """Async unit tests for _read_bounded_json including RecursionError handling."""
 
     async def test_exact_65536_byte_payload_accepted(self) -> None:
         prefix = b'{"machine_id":"host-01","pad":"'
@@ -584,7 +584,7 @@ class TestReadBoundedJson:
         assert exc_info.value.status_code == 422
 
     async def test_deeply_nested_json_recursion_error_raises_400(self) -> None:
-        # CR-SL3-01: under 65,536 bytes yet exceeds CPython 3.12/3.13 C JSON recursion limit.
+        # Under 65,536 bytes yet exceeds CPython 3.12/3.13 C JSON recursion limit.
         depth = 10_000
         nested_obj = (b'{"a":' * depth) + b"1" + (b"}" * depth)
         assert len(nested_obj) < api_ingest.MAX_INGEST_BODY_BYTES
@@ -1693,7 +1693,7 @@ class TestHttpRequestJsonAndCliMain:
         }
 
 
-# --- Layer 3 Integration Tests (TC-9 to TC-11 appended by integration-data-tester) ---
+# --- Integration Tests (Ingest API, Live CLI E2E, Wiki Auth Guard) ---
 
 _L3_SECRET = "asof-monitor-layer3-ingest-test-secret-0123456789abcdef"
 _L3_PUBLIC_IPV4 = "93.184.216.34"
@@ -1903,14 +1903,14 @@ def _l3_run_cli(args: list[str], *, tmp_dir: Path | None = None) -> subprocess.C
     )
 
 
-class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
-    """TC-9: Host API key lifecycle, ingestion bounds, CR-SL3-02, rate limit, webhook dispatch."""
+class TestHostKeyLifecycleBoundsRateLimitAndWebhooks:
+    """Host API key lifecycle, ingestion bounds, unknown machine/job handling, rate limit, webhook dispatch."""
 
     def test_healthz_key_lifecycle_rotation_warning_auth_and_scope(
         self, tmp_path: Path
     ) -> None:
-        db_path = tmp_path / "tc9_keys" / "asof.db"
-        pw = "tc9-admin-strong-password!"
+        db_path = tmp_path / "ingest_keys" / "asof.db"
+        pw = "ingest-admin-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
@@ -1919,8 +1919,8 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
             assert r_health.status_code == 200
             assert r_health.json() == {"status": "ok"}
 
-            user_id = _l3_seed_user(db_path, username="tc9_admin", password=pw)
-            assert _l3_login(client, "tc9_admin", pw).status_code == 303
+            user_id = _l3_seed_user(db_path, username="ingest_admin", password=pw)
+            assert _l3_login(client, "ingest_admin", pw).status_code == 303
             csrf = _l3_csrf(client.get("/admin").text)
 
             # Create unscoped Host API Key via /admin/keys (shown once, hashed only in DB/WAL/SHM)
@@ -2033,8 +2033,8 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
     async def test_body_size_limits_content_length_and_chunked_plus_bad_schema(
         self, tmp_path: Path
     ) -> None:
-        db_path = tmp_path / "tc9_bounds" / "asof.db"
-        pw = "tc9-bounds-strong-password!"
+        db_path = tmp_path / "ingest_bounds" / "asof.db"
+        pw = "ingest-bounds-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         async def oversized_chunks() -> Any:
@@ -2049,14 +2049,14 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
             async with httpx.AsyncClient(
                 transport=transport, base_url="http://testserver", timeout=10.0
             ) as client:
-                _l3_seed_user(db_path, username="tc9_bounds_admin", password=pw)
+                _l3_seed_user(db_path, username="ingest_bounds_admin", password=pw)
                 login_page = await client.get("/login")
                 assert login_page.status_code == 200
                 r_login = await client.post(
                     "/login",
                     data={
                         "csrf_token": _l3_csrf(login_page.text),
-                        "username": "tc9_bounds_admin",
+                        "username": "ingest_bounds_admin",
                         "password": pw,
                     },
                     follow_redirects=False,
@@ -2082,7 +2082,7 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
                 assert _L3_HOST_KEY_RE.fullmatch(raw_key)
                 auth_headers = {"Authorization": f"Bearer {raw_key}"}
 
-                # > 65,536B with explicit Content-Length -> 413 (G2-D4-I-01)
+                # > 65,536B with explicit Content-Length -> 413
                 oversized = json.dumps(
                     {
                         "machine_id": "host-bounds",
@@ -2152,13 +2152,13 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
                     )
                     assert r_bad.status_code == 422, f"Expected 422 for {payload!r}"
 
-    def test_cr_sl3_02_discover_state_preservation_and_webhook_dispatch(
+    def test_discover_state_preservation_and_webhook_dispatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        db_path = tmp_path / "tc9_ingest_wh" / "asof.db"
-        pw = "tc9-ingest-strong-password!"
+        db_path = tmp_path / "ingest_wh" / "asof.db"
+        pw = "ingest-run-strong-password!"
         webhook_url = "https://hooks.example.com/ingest/alert-path?secret=top"
-        signing_secret = "whsec_tc9_ingest_signing_secret"
+        signing_secret = "whsec_ingest_signing_secret"
         app = main.create_app(_l3_settings(db_path))
 
         async def fake_gai(
@@ -2190,8 +2190,8 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
         monkeypatch.setattr(api_ingest, "deliver_webhook", wrapped_deliver)
 
         with TestClient(app) as client:
-            _l3_seed_user(db_path, username="tc9_wh_admin", password=pw)
-            assert _l3_login(client, "tc9_wh_admin", pw).status_code == 303
+            _l3_seed_user(db_path, username="ingest_wh_admin", password=pw)
+            assert _l3_login(client, "ingest_wh_admin", pw).status_code == 303
             csrf = _l3_csrf(client.get("/admin").text)
             raw_key, _ = _l3_create_host_key(
                 client, csrf=csrf, password=pw, label="ingest-key"
@@ -2216,7 +2216,7 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
                 ),
             )
 
-            # CR-SL3-02a: nonexistent machine -> 404 and 0 rows inserted in machines
+            # Nonexistent machine -> 404 and 0 rows inserted in machines
             r_no_machine = client.post(
                 "/api/v1/ingest/run",
                 headers=auth_headers,
@@ -2229,7 +2229,7 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
             assert r_no_machine.status_code == 404
             assert _l3_query_all(db_path, "SELECT id FROM machines") == []
 
-            # Register existing machine, then verify CR-SL3-02b for unmonitored job
+            # Register existing machine, then verify unmonitored job handling
             original_seen = "2026-12-20T01:02:03Z"
             r_hb = client.post(
                 "/api/v1/machines/heartbeat",
@@ -2440,13 +2440,13 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(security.time, "time", lambda: float(_L3_FIXED_TIME))
-        db_path = tmp_path / "tc9_rl" / "asof.db"
-        pw = "tc9-rl-strong-password!"
+        db_path = tmp_path / "ingest_rl" / "asof.db"
+        pw = "ingest-rl-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            _l3_seed_user(db_path, username="tc9_rl_admin", password=pw)
-            assert _l3_login(client, "tc9_rl_admin", pw).status_code == 303
+            _l3_seed_user(db_path, username="ingest_rl_admin", password=pw)
+            assert _l3_login(client, "ingest_rl_admin", pw).status_code == 303
             csrf = _l3_csrf(client.get("/admin").text)
             raw_key, _ = _l3_create_host_key(
                 client, csrf=csrf, password=pw, label="rl-key"
@@ -2491,20 +2491,20 @@ class TestTC9HostKeyLifecycleBoundsRateLimitAndWebhooks:
             assert bucket is not None and int(bucket["attempt_count"]) == 121
 
 
-class TestTC10LiveUvicornHostCtlE2E:
-    """TC-10: Live local Uvicorn server + subprocess asof-host-ctl E2E."""
+class TestLiveUvicornHostCtlE2E:
+    """Live local Uvicorn server + subprocess asof-host-ctl E2E."""
 
     def test_host_ctl_end_to_end_lifecycle_and_security_controls(
         self, tmp_path: Path
     ) -> None:
-        db_path = tmp_path / "tc10_e2e" / "asof.db"
-        pw = "tc10-admin-strong-password!"
+        db_path = tmp_path / "hostctl_e2e" / "asof.db"
+        pw = "e2e-admin-strong-password!"
         app = main.create_app(_l3_settings(db_path))
 
         with _l3_run_uvicorn(app) as (base_url, _port):
             with httpx.Client(base_url=base_url, timeout=10.0, trust_env=False) as client:
-                _l3_seed_user(db_path, username="tc10_admin", password=pw)
-                assert _l3_login(client, "tc10_admin", pw).status_code == 303
+                _l3_seed_user(db_path, username="e2e_admin", password=pw)
+                assert _l3_login(client, "e2e_admin", pw).status_code == 303
                 csrf = _l3_csrf(client.get("/admin").text)
                 raw_key, _ = _l3_create_host_key(
                     client, csrf=csrf, password=pw, label="cli-e2e-key"
@@ -2706,15 +2706,15 @@ class TestTC10LiveUvicornHostCtlE2E:
                 assert raw_key not in p_after_revoke.stderr
 
 
-class TestTC11WikiAuthRedirect:
-    """TC-11: Unauthenticated GET /wiki redirects to /login."""
+class TestWikiAuthRedirect:
+    """Unauthenticated GET /wiki redirects to /login."""
 
     def test_unauthenticated_wiki_redirects_to_login(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "tc11_wiki" / "asof.db"
+        db_path = tmp_path / "wiki_auth" / "asof.db"
         app = main.create_app(_l3_settings(db_path))
 
         with TestClient(app) as client:
-            _l3_seed_user(db_path, username="tc11_admin", password="tc11-strong-password!")
+            _l3_seed_user(db_path, username="wiki_admin", password="wiki-auth-strong-password!")
             resp = client.get("/wiki", follow_redirects=False)
             assert resp.status_code in (302, 303)
             assert resp.headers.get("location") == "/login"
